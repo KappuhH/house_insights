@@ -58,7 +58,7 @@ aside h2 { font-size: 1.1rem; margin: 0 0 12px; }
   flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--accent);
   color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 13px;
 }
-.hint, .links { color: var(--muted); font-size: .9rem; }
+.hint { color: var(--muted); font-size: .9rem; }
 a { color: var(--accent); }
 
 dialog {

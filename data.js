@@ -1,7 +1,7 @@
 // Verdiepingen en principedetails.
 // Positie van een bolletje (x, y) is in procenten van de breedte/hoogte van de plattegrond.
 // Tip: open de site met ?edit in de URL en klik op de tekening om de coördinaten te zien.
-// Gevelopbouw: zichtbaar op alle verdiepingen.
+// Gevelopbouw: zichtbaar op alle verdiepingen (Multitherm niet op zolder).
 const GEVEL_DETAILS = [
   {
     number: 2,
@@ -57,6 +57,7 @@ window.FLOORS = [
     id: "tweede-verdieping",
     name: "2e verdieping (zolder)",
     image: "assets/plattegronden/tweede-verdieping.png",
-    details: [...GEVEL_DETAILS]
+    // Multitherm (nr. 3) niet op zolder.
+    details: GEVEL_DETAILS.filter((d) => d.number !== 3)
   }
 ];
