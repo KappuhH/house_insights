@@ -9,8 +9,8 @@ window.FLOORS = [
     details: [
       {
         number: 1,
-        x: 49.5,
-        y: 65,
+        x: 41.56,
+        y: 81.2,
         title: "Houten vloer op strijkbalk",
         description:
           "STEICO joist SJ 90 × 240 mm elastisch opgelegd op strijkbalk 75 × 200 mm, " +
