@@ -1,0 +1,159 @@
+// Nagebootste Supabase-client (in het geheugen) voor browsertests zonder echte Supabase.
+// Wordt in tests geladen vóór de app en zet window.__SUPABASE_MOCK__.
+(() => {
+  const uid = () => crypto.randomUUID();
+  const now = () => new Date().toISOString();
+  const delay = (v) => new Promise((r) => setTimeout(() => r(v), 5));
+  const db = { projects: [], floors: [], details: [], detail_markers: [], photos: [] };
+  const files = new Map();
+  const objectUrls = new Map();
+  const users = new Map();
+  let session = null;
+  const listeners = new Set();
+  const emit = (ev) => listeners.forEach((cb) => cb(ev, session));
+  window.__MOCK_DB__ = db;
+  window.__MOCK_FILES__ = files;
+
+  const defaults = {
+    projects: () => ({ owner_id: session?.user.id, description: "", share_token: null }),
+    floors: () => ({ sort_order: 0, width: null, height: null }),
+    details: () => ({ description: "", image_path: null, pdf_path: null }),
+    detail_markers: () => ({}),
+    photos: () => ({ caption: "", phase: "algemeen", kind: "overzicht", detail_id: null, floor_id: null, x: null, y: null, thumb_path: null, taken_at: null }),
+  };
+  const ownProject = (pid) => db.projects.some((p) => p.id === pid && p.owner_id === session?.user.id);
+  const visible = (table, r) => (table === "projects" ? r.owner_id === session?.user.id : ownProject(r.project_id));
+
+  function cascade(table, row) {
+    if (table === "projects") {
+      for (const t of ["floors", "details", "detail_markers", "photos"]) db[t] = db[t].filter((r) => r.project_id !== row.id);
+    }
+    if (table === "floors") {
+      db.detail_markers = db.detail_markers.filter((m) => m.floor_id !== row.id);
+      for (const p of db.photos) if (p.floor_id === row.id) Object.assign(p, { floor_id: null, x: null, y: null });
+    }
+    if (table === "details") {
+      db.detail_markers = db.detail_markers.filter((m) => m.detail_id !== row.id);
+      for (const p of db.photos) if (p.detail_id === row.id) p.detail_id = null;
+    }
+  }
+
+  function validate(table, r) {
+    if (!session) return "permission denied";
+    if (table === "projects" && r.owner_id !== session.user.id) return "new row violates row-level security policy";
+    if (table !== "projects" && !ownProject(r.project_id)) return "new row violates row-level security policy";
+    if (table === "photos" && !r.floor_id) { r.x = null; r.y = null; }
+    if (table === "photos" && !["algemeen", "sloopfase", "ruwbouw", "afbouw"].includes(r.phase)) return "check constraint phase";
+    if (table === "photos" && !["detail", "overzicht", "impressie"].includes(r.kind)) return "check constraint kind";
+    return null;
+  }
+
+  class Query {
+    constructor(table) { this.table = table; this.op = "select"; this.filters = []; this.sort = null; this.mode = "many"; }
+    select() { return this; }
+    insert(v) { this.op = "insert"; this.payload = v; return this; }
+    update(v) { this.op = "update"; this.payload = v; return this; }
+    upsert(v, o) { this.op = "upsert"; this.payload = v; this.conflict = (o?.onConflict || "id").split(","); return this; }
+    delete() { this.op = "delete"; return this; }
+    eq(c, v) { this.filters.push((r) => r[c] === v); return this; }
+    in(c, vs) { this.filters.push((r) => vs.includes(r[c])); return this; }
+    order(c, o = {}) { this.sort = [c, o.ascending !== false]; return this; }
+    single() { this.mode = "single"; return this; }
+    maybeSingle() { this.mode = "maybe"; return this; }
+    then(res, rej) { return delay().then(() => this.exec()).then(res, rej); }
+    exec() {
+      const t = this.table;
+      const match = () => db[t].filter((r) => visible(t, r) && this.filters.every((f) => f(r)));
+      let rows;
+      if (this.op === "select") rows = match();
+      else if (this.op === "insert" || this.op === "upsert") {
+        rows = [];
+        for (const v of [].concat(this.payload)) {
+          let r = this.op === "upsert" ? db[t].find((x) => this.conflict.every((c) => x[c] === v[c])) : null;
+          if (r) { const next = { ...r, ...v }; const e = validate(t, next); if (e) return { data: null, error: { message: e } }; Object.assign(r, next); }
+          else {
+            r = { id: uid(), created_at: now(), ...defaults[t](), ...v };
+            const e = validate(t, r);
+            if (e) return { data: null, error: { message: e } };
+            db[t].push(r);
+          }
+          rows.push(r);
+        }
+      } else if (this.op === "update") {
+        rows = match();
+        for (const r of rows) { const next = { ...r, ...this.payload }; const e = validate(t, next); if (e) return { data: null, error: { message: e } }; Object.assign(r, next); }
+      } else if (this.op === "delete") {
+        rows = match();
+        for (const r of rows) cascade(t, r);
+        db[t] = db[t].filter((r) => !rows.includes(r));
+      }
+      rows = rows.map((r) => ({ ...r }));
+      if (this.sort) { const [c, asc] = this.sort; rows.sort((a, b) => (a[c] > b[c] ? 1 : a[c] < b[c] ? -1 : 0) * (asc ? 1 : -1)); }
+      if (this.mode === "single") return rows.length === 1 ? { data: rows[0], error: null } : { data: null, error: { message: "JSON object requested, multiple (or no) rows returned" } };
+      if (this.mode === "maybe") return { data: rows[0] || null, error: null };
+      return { data: rows, error: null };
+    }
+  }
+
+  const signed = (path) => {
+    if (!files.has(path)) return null;
+    if (!objectUrls.has(path)) objectUrls.set(path, URL.createObjectURL(files.get(path)));
+    return objectUrls.get(path);
+  };
+
+  window.__SUPABASE_MOCK__ = {
+    from: (t) => new Query(t),
+    auth: {
+      getSession: () => delay({ data: { session }, error: null }),
+      onAuthStateChange(cb) { listeners.add(cb); setTimeout(() => cb("INITIAL_SESSION", session), 0); return { data: { subscription: { unsubscribe: () => listeners.delete(cb) } } }; },
+      async signInWithPassword({ email, password }) {
+        await delay();
+        const u = users.get(email);
+        if (!u || u.password !== password) return { data: null, error: { message: "Invalid login credentials" } };
+        session = { user: { id: u.id, email } };
+        emit("SIGNED_IN");
+        return { data: { session }, error: null };
+      },
+      async signUp({ email, password }) {
+        await delay();
+        if (users.has(email)) return { data: null, error: { message: "User already registered" } };
+        users.set(email, { id: uid(), password });
+        session = { user: { id: users.get(email).id, email } };
+        emit("SIGNED_IN");
+        return { data: { session, user: session.user }, error: null };
+      },
+      async signOut() { await delay(); session = null; emit("SIGNED_OUT"); return { error: null }; },
+      resetPasswordForEmail: () => delay({ data: {}, error: null }),
+      updateUser: () => delay({ data: {}, error: null }),
+    },
+    storage: {
+      from: () => ({
+        async upload(path, blob) {
+          await delay();
+          if (!session || !ownProject(path.split("/")[0])) return { data: null, error: { message: "new row violates row-level security policy" } };
+          if (files.has(path)) return { data: null, error: { message: "The resource already exists" } };
+          files.set(path, blob);
+          return { data: { path }, error: null };
+        },
+        async createSignedUrls(paths) {
+          await delay();
+          return { data: paths.map((p) => ({ path: p, signedUrl: signed(p), error: files.has(p) ? null : "Not found" })), error: null };
+        },
+        async remove(paths) { await delay(); for (const p of paths) { files.delete(p); } return { data: [], error: null }; },
+      }),
+    },
+    functions: {
+      async invoke(name, { body }) {
+        await delay();
+        const project = db.projects.find((p) => p.share_token && p.share_token === body.token);
+        if (!project) return { data: null, error: { message: "404", context: { json: async () => ({ error: "Link niet gevonden of ingetrokken" }) } } };
+        const of = (t) => db[t].filter((r) => r.project_id === project.id).map((r) => ({ ...r }));
+        const out = { project: { id: project.id, name: project.name, description: project.description }, floors: of("floors"), details: of("details"), markers: of("detail_markers"), photos: of("photos"), urls: {} };
+        for (const f of out.floors) out.urls[f.image_path] = signed(f.image_path);
+        for (const d of out.details) for (const k of ["image_path", "pdf_path"]) if (d[k]) out.urls[d[k]] = signed(d[k]);
+        for (const p of out.photos) for (const k of ["image_path", "thumb_path"]) if (p[k]) out.urls[p[k]] = signed(p[k]);
+        return { data: out, error: null };
+      },
+    },
+  };
+})();

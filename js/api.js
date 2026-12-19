@@ -1,0 +1,239 @@
+// Alle communicatie met Supabase zit in dit bestand.
+import { sb } from "./supabase.js";
+
+export const BUCKET = "project-files";
+const URL_TTL = 3600; // seconden
+
+function check({ data, error }) {
+  if (error) throw new Error(translate(error.message || String(error)));
+  return data;
+}
+
+function translate(msg) {
+  const map = [
+    [/Invalid login credentials/i, "Onjuist e-mailadres of wachtwoord."],
+    [/Email not confirmed/i, "Je e-mailadres is nog niet bevestigd. Kijk in je mail."],
+    [/User already registered/i, "Er bestaat al een account met dit e-mailadres."],
+    [/Password should be at least (\d+)/i, (m) => `Het wachtwoord moet minstens ${m[1]} tekens hebben.`],
+    [/Signups not allowed/i, "Nieuwe accounts aanmaken staat uit."],
+    [/row-level security/i, "Geen toegang (beveiliging)."],
+    [/exceeded the maximum allowed size|Payload too large/i, "Het bestand is te groot (max. 50 MB)."],
+    [/Failed to fetch|NetworkError/i, "Geen verbinding met de server."],
+  ];
+  for (const [re, out] of map) {
+    const m = msg.match(re);
+    if (m) return typeof out === "function" ? out(m) : out;
+  }
+  return msg;
+}
+
+export function appUrl() {
+  return location.origin + location.pathname;
+}
+
+// --- Inloggen ---------------------------------------------------------------
+
+export const auth = {
+  async session() { return check(await sb.auth.getSession()).session; },
+  onChange(cb) { return sb.auth.onAuthStateChange((event, session) => setTimeout(() => cb(event, session), 0)); },
+  async signIn(email, password) { check(await sb.auth.signInWithPassword({ email, password })); },
+  async signUp(email, password) {
+    return check(await sb.auth.signUp({ email, password, options: { emailRedirectTo: appUrl() } }));
+  },
+  async signOut() { check(await sb.auth.signOut()); },
+  async resetPassword(email) { check(await sb.auth.resetPasswordForEmail(email, { redirectTo: appUrl() })); },
+  async updatePassword(password) { check(await sb.auth.updateUser({ password })); },
+};
+
+// --- Bestanden --------------------------------------------------------------
+
+const urlCache = new Map(); // pad -> { url, exp }
+
+export async function signUrls(paths) {
+  const now = Date.now();
+  const unique = [...new Set(paths.filter(Boolean))];
+  const need = unique.filter((p) => !(urlCache.get(p)?.exp > now + 5 * 60 * 1000));
+  for (let i = 0; i < need.length; i += 200) {
+    const chunk = need.slice(i, i + 200);
+    const data = check(await sb.storage.from(BUCKET).createSignedUrls(chunk, URL_TTL));
+    for (const s of data || []) {
+      if (s.signedUrl && s.path) urlCache.set(s.path, { url: s.signedUrl, exp: now + URL_TTL * 1000 });
+    }
+  }
+  const out = {};
+  for (const p of unique) if (urlCache.has(p)) out[p] = urlCache.get(p).url;
+  return out;
+}
+
+function newPath(projectId, folder, ext) {
+  return `${projectId}/${folder}/${crypto.randomUUID()}.${ext}`;
+}
+
+const EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "application/pdf": "pdf" };
+
+async function upload(projectId, folder, blob) {
+  const ext = EXT[blob.type];
+  if (!ext) throw new Error("Bestandstype niet ondersteund: " + (blob.type || "onbekend"));
+  const path = newPath(projectId, folder, ext);
+  check(await sb.storage.from(BUCKET).upload(path, blob, { contentType: blob.type, upsert: false }));
+  return path;
+}
+
+async function removeFiles(paths) {
+  const list = [...new Set(paths.filter(Boolean))];
+  for (let i = 0; i < list.length; i += 100) {
+    const { error } = await sb.storage.from(BUCKET).remove(list.slice(i, i + 100));
+    if (error) console.warn("Bestanden niet verwijderd:", error.message);
+  }
+  for (const p of list) urlCache.delete(p);
+}
+
+/** Voer een database-actie uit na een upload; mislukt die, dan wordt de upload opgeruimd. */
+async function withUploads(paths, fn) {
+  try {
+    return await fn();
+  } catch (err) {
+    await removeFiles(paths);
+    throw err;
+  }
+}
+
+// --- Projecten --------------------------------------------------------------
+
+export async function listProjects() {
+  return check(await sb.from("projects").select("*").order("created_at", { ascending: false }));
+}
+
+export async function createProject({ name, description }) {
+  return check(await sb.from("projects").insert({ name, description }).select().single());
+}
+
+export async function updateProject(id, fields) {
+  return check(await sb.from("projects").update(fields).eq("id", id).select().single());
+}
+
+export async function deleteProject(bundle) {
+  // Eerst de bestanden: na het verwijderen van het project geeft de beveiliging geen toegang meer.
+  await removeFiles(bundlePaths(bundle));
+  check(await sb.from("projects").delete().eq("id", bundle.project.id));
+}
+
+export async function setShareToken(projectId, token) {
+  return updateProject(projectId, { share_token: token });
+}
+
+function bundlePaths(b) {
+  return [
+    ...b.floors.map((f) => f.image_path),
+    ...b.details.flatMap((d) => [d.image_path, d.pdf_path]),
+    ...b.photos.flatMap((p) => [p.image_path, p.thumb_path]),
+  ];
+}
+
+export async function loadProject(id) {
+  const [project, floors, details, markers, photos] = await Promise.all([
+    sb.from("projects").select("*").eq("id", id).maybeSingle().then(check),
+    sb.from("floors").select("*").eq("project_id", id).then(check),
+    sb.from("details").select("*").eq("project_id", id).then(check),
+    sb.from("detail_markers").select("*").eq("project_id", id).then(check),
+    sb.from("photos").select("*").eq("project_id", id).then(check),
+  ]);
+  if (!project) throw new Error("Project niet gevonden.");
+  const bundle = { project, floors, details, markers, photos };
+  bundle.urls = await signUrls(bundlePaths(bundle));
+  return bundle;
+}
+
+export async function loadShared(token) {
+  const { data, error } = await sb.functions.invoke("shared-project", { body: { token } });
+  if (error || !data || data.error) {
+    let msg = data?.error;
+    try { msg = msg || (await error?.context?.json?.())?.error; } catch { /* geen JSON */ }
+    throw new Error(msg || "Deze link bestaat niet (meer).");
+  }
+  return data;
+}
+
+// --- Plattegronden ----------------------------------------------------------
+
+export async function createFloor(projectId, { name, sort_order }, image) {
+  const path = await upload(projectId, "floors", image.blob);
+  return withUploads([path], async () => check(await sb.from("floors")
+    .insert({ project_id: projectId, name, sort_order, image_path: path, width: image.width, height: image.height })
+    .select().single()));
+}
+
+export async function updateFloor(floor, fields, image) {
+  let path;
+  if (image) {
+    path = await upload(floor.project_id, "floors", image.blob);
+    fields = { ...fields, image_path: path, width: image.width, height: image.height };
+  }
+  const row = await withUploads(path ? [path] : [], async () =>
+    check(await sb.from("floors").update(fields).eq("id", floor.id).select().single()));
+  if (image) await removeFiles([floor.image_path]);
+  return row;
+}
+
+export async function deleteFloor(floor) {
+  check(await sb.from("floors").delete().eq("id", floor.id));
+  await removeFiles([floor.image_path]);
+}
+
+// --- Details ----------------------------------------------------------------
+
+/** files: { image: {blob}, pdf: Blob|null } of undefined (bestanden niet wijzigen) */
+export async function createDetail(projectId, fields, files) {
+  const image_path = files?.image ? await upload(projectId, "details", files.image.blob) : null;
+  const pdf_path = files?.pdf ? await upload(projectId, "details", files.pdf) : null;
+  return withUploads([image_path, pdf_path], async () => check(await sb.from("details")
+    .insert({ project_id: projectId, ...fields, image_path, pdf_path }).select().single()));
+}
+
+export async function updateDetail(detail, fields, files) {
+  const uploaded = [];
+  if (files) {
+    const image_path = files.image ? await upload(detail.project_id, "details", files.image.blob) : null;
+    uploaded.push(image_path);
+    const pdf_path = files.pdf ? await upload(detail.project_id, "details", files.pdf) : null;
+    uploaded.push(pdf_path);
+    fields = { ...fields, image_path, pdf_path };
+  }
+  const row = await withUploads(uploaded, async () =>
+    check(await sb.from("details").update(fields).eq("id", detail.id).select().single()));
+  if (files) await removeFiles([detail.image_path, detail.pdf_path]);
+  return row;
+}
+
+export async function deleteDetail(detail) {
+  check(await sb.from("details").delete().eq("id", detail.id));
+  await removeFiles([detail.image_path, detail.pdf_path]);
+}
+
+export async function setMarker(projectId, detailId, floorId, x, y) {
+  return check(await sb.from("detail_markers")
+    .upsert({ project_id: projectId, detail_id: detailId, floor_id: floorId, x, y }, { onConflict: "detail_id,floor_id" })
+    .select().single());
+}
+
+export async function deleteMarker(id) {
+  check(await sb.from("detail_markers").delete().eq("id", id));
+}
+
+// --- Foto's -----------------------------------------------------------------
+
+export async function createPhoto(projectId, fields, image, thumb) {
+  const image_path = await upload(projectId, "photos", image);
+  const thumb_path = thumb ? await upload(projectId, "photos", thumb).catch(() => null) : null;
+  return withUploads([image_path, thumb_path], async () => check(await sb.from("photos")
+    .insert({ project_id: projectId, ...fields, image_path, thumb_path }).select().single()));
+}
+
+export async function updatePhoto(id, fields) {
+  return check(await sb.from("photos").update(fields).eq("id", id).select().single());
+}
+
+export async function deletePhoto(photo) {
+  check(await sb.from("photos").delete().eq("id", photo.id));
+  await removeFiles([photo.image_path, photo.thumb_path]);
+}
