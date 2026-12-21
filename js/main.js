@@ -152,7 +152,9 @@ function authView(mode = "login") {
   const link = (text, m) => h("button", { class: "link", type: "button", onclick: () => authView(m) }, text);
   clear(app).append(h("div", { class: "auth" },
     h("div", { class: "auth-card" },
-      h("h1", {}, "BuildStory"),
+      h("div", { class: "auth-logo" },
+        h("img", { src: "assets/brand/logo.svg", alt: "" }),
+        h("h1", { class: "wordmark" }, "Build", h("span", {}, "Story"))),
       h("p", { class: "sub" }, "Het verhaal van je verbouwing: plattegronden, principedetails en bouwfoto's op één plek."),
       h("h2", {}, titles[mode]),
       form,

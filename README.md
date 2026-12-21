@@ -10,6 +10,20 @@
 
 De app is een statische website (GitHub Pages) met [Supabase](https://supabase.com) voor login, database en bestandsopslag. Alles is privé: de database en bestanden zijn beveiligd met Row Level Security, en de deellink loopt via een Edge Function.
 
+## Huisstijl
+Logo "In aanbouw": een huis dat nog getekend wordt, met de pen erop. Bestanden in [`assets/brand/`](assets/brand/): `logo.svg` (op licht), `logo-wit.svg` (op donker), `favicon.svg`, `app-icon.svg` en PNG-iconen.
+
+Palet "Bos & Terracotta":
+
+| Rol | Kleur |
+|---|---|
+| Tekst en logo (bosgroen) | `#1f3a2b` |
+| Knoppen en links | `#2f5a41` |
+| Pen in het logo (terracotta) | `#d2693c` |
+| Bolletjes met cijfer (diepe terracotta) | `#b8552c` |
+| Achtergrond (kalk/leem) | `#f2efe8` |
+| Pen op donker | `#e98a5c` |
+
 ## Eenmalig instellen
 
 ### 1. Supabase-project aanmaken
