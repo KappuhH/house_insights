@@ -43,7 +43,7 @@ Deno.serve(async (req) => {
     .select("id, name, description")
     .eq("share_token", token)
     .maybeSingle();
-  if (error) return json({ error: "Serverfout" }, 500);
+  if (error) { console.error("projects:", error); return json({ error: "Serverfout", code: error.code }, 500); }
   if (!project) return json({ error: "Link niet gevonden of ingetrokken" }, 404);
 
   const [floors, details, markers, photos] = await Promise.all([
@@ -54,7 +54,9 @@ Deno.serve(async (req) => {
       .select("id, image_path, thumb_path, caption, phase, kind, detail_id, floor_id, x, y, taken_at, created_at")
       .eq("project_id", project.id),
   ]);
-  for (const r of [floors, details, markers, photos]) if (r.error) return json({ error: "Serverfout" }, 500);
+  for (const r of [floors, details, markers, photos]) {
+    if (r.error) { console.error(r.error); return json({ error: "Serverfout", code: r.error.code }, 500); }
+  }
 
   const paths = new Set<string>();
   for (const f of floors.data!) paths.add(f.image_path);
@@ -64,7 +66,7 @@ Deno.serve(async (req) => {
   const urls: Record<string, string> = {};
   if (paths.size) {
     const { data: signed, error: signError } = await db.storage.from(BUCKET).createSignedUrls([...paths], URL_TTL);
-    if (signError) return json({ error: "Serverfout" }, 500);
+    if (signError) { console.error("storage:", signError); return json({ error: "Serverfout", code: "storage" }, 500); }
     for (const s of signed ?? []) if (s.signedUrl && s.path) urls[s.path] = s.signedUrl;
   }
 

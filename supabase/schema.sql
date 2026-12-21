@@ -136,6 +136,10 @@ revoke all on public.projects, public.floors, public.details, public.detail_mark
 grant select, insert, update, delete
   on public.projects, public.floors, public.details, public.detail_markers, public.photos
   to authenticated;
+-- De Edge Function "shared-project" leest als service_role (voor deellinks).
+grant select
+  on public.projects, public.floors, public.details, public.detail_markers, public.photos
+  to service_role;
 
 drop policy if exists "eigenaar" on public.projects;
 create policy "eigenaar" on public.projects for all to authenticated
