@@ -17,7 +17,7 @@
   const defaults = {
     projects: () => ({ owner_id: session?.user.id, description: "", share_token: null, share_comments: true }),
     comments: () => ({ author_name: "Gast", is_guest: true, resolved_at: null }),
-    floors: () => ({ sort_order: 0, width: null, height: null }),
+    floors: () => ({ sort_order: 0, width: null, height: null, scale_x1: null, scale_y1: null, scale_x2: null, scale_y2: null, scale_m: null }),
     details: () => ({ description: "", image_path: null, pdf_path: null }),
     detail_markers: () => ({}),
     photos: () => ({ caption: "", phase: "algemeen", kind: "overzicht", detail_id: null, floor_id: null, x: null, y: null, thumb_path: null, taken_at: null }),

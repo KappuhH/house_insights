@@ -74,6 +74,21 @@ create table if not exists public.photos (
   foreign key (floor_id, project_id) references public.floors (id, project_id) on delete set null (floor_id)
 );
 
+-- Schaal van een plattegrond: een referentielijn (2 punten, in % van breedte/hoogte) met de echte lengte in meters.
+alter table public.floors add column if not exists scale_x1 real;
+alter table public.floors add column if not exists scale_y1 real;
+alter table public.floors add column if not exists scale_x2 real;
+alter table public.floors add column if not exists scale_y2 real;
+alter table public.floors add column if not exists scale_m  real;
+alter table public.floors drop constraint if exists floors_scale_check;
+alter table public.floors add constraint floors_scale_check check (
+  (scale_m is null and scale_x1 is null and scale_y1 is null and scale_x2 is null and scale_y2 is null)
+  or (scale_m is not null and scale_x1 is not null and scale_y1 is not null
+      and scale_x2 is not null and scale_y2 is not null
+      and scale_m > 0 and scale_m <= 10000
+      and scale_x1 between 0 and 100 and scale_y1 between 0 and 100
+      and scale_x2 between 0 and 100 and scale_y2 between 0 and 100));
+
 -- Mogen gasten met de deellink opmerkingen plaatsen?
 alter table public.projects add column if not exists share_comments boolean not null default true;
 

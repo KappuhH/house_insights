@@ -2,6 +2,7 @@
 import { h, clear, modal, confirmModal, toast, select, formatDate } from "./dom.js";
 import * as api from "./api.js";
 import * as forms from "./forms.js";
+import * as measure from "./measure.js";
 import { PHASES, KINDS, label } from "./constants.js";
 
 const ui = {
@@ -222,6 +223,15 @@ function floorView(floor) {
   }
   setTimeout(() => { ui.highlight = null; }, 0);
 
+  const tools = measure.mount({
+    plan, img, floor,
+    canCalibrate: isEdit(),
+    showReference: isEdit(),
+    ownerHint: ctx.readonly ? null : "Zet Beheer aan om een referentieafstand in te stellen; daarna kan iedereen meten.",
+    onStart: () => { if (ui.placing) { ui.placing = null; draw(); } },
+    onSaveScale: async (fields) => { await api.updateFloor(floor, fields); await ctx.reload(); },
+  });
+
   const aside = h("aside", { class: "side" },
     h("h2", {}, floor.name),
     isEdit() ? floorAdmin(floor) : null,
@@ -237,10 +247,11 @@ function floorView(floor) {
         h("input", { type: "checkbox", checked: ui.showPhotos, onchange: (e) => { ui.showPhotos = e.target.checked; draw(); } }),
         ` Toon foto's op de plattegrond (${photos.length})`)
       : h("p", { class: "hint" }, "Nog geen foto's op deze plattegrond. Open een foto en kies \"Locatie aanwijzen\"."),
+    tools.aside,
     commentsAside(floor, floorOpen, floorComments),
     isEdit() ? h("p", { class: "hint" }, "Tip: sleep een bolletje om het te verplaatsen.") : null);
 
-  return h("div", { class: "floor-layout" }, plan, aside);
+  return h("div", { class: "floor-layout" }, h("div", { class: "plan-col" }, tools.banner, plan), aside);
 }
 
 const pct = (f) => Math.round(Math.min(1, Math.max(0, f)) * 1000) / 10;
@@ -324,6 +335,7 @@ function placeDetailControl(floor, markers) {
 
 function startPlacing(kind, id, text, floorId) {
   closeModals();
+  measure.stop();
   ui.placing = { kind, id, label: text };
   const target = floorId || (floorById(ctx.tab) ? ctx.tab : floorsSorted()[0]?.id);
   if (!target) { ui.placing = null; toast("Voeg eerst een plattegrond toe.", "error"); return; }
