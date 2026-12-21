@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BuildStory – kleurvarianten logo 5</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #ecebe6; color: #222; }
+  header { padding: 32px 40px 4px; }
+  h1 { margin: 0; font-size: 26px; }
+  header p { color: #666; margin: 6px 0 0; max-width: 900px; line-height: 1.45; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(620px, 1fr)); gap: 20px; padding: 24px 40px 40px; }
+  .opt { background: #fff; border-radius: 14px; overflow: hidden; border: 1px solid #ddd; }
+  .head { display: flex; align-items: center; gap: 10px; padding: 16px 20px 0; }
+  .nr { width: 28px; height: 28px; border-radius: 50%; color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+  .head h2 { margin: 0; font-size: 17px; }
+  .idea { color: #666; font-size: 14px; margin: 6px 20px 12px; line-height: 1.45; }
+  .swatches { display: flex; gap: 8px; padding: 0 20px 14px; flex-wrap: wrap; }
+  .sw { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #555; }
+  .sw i { width: 22px; height: 22px; border-radius: 6px; border: 1px solid rgba(0,0,0,.12); display: inline-block; }
+  .panes { display: grid; grid-template-columns: 1.25fr 1fr; }
+  .pane { padding: 22px; display: flex; align-items: center; justify-content: center; min-height: 120px; }
+  .lockup { display: flex; align-items: center; gap: 12px; }
+  .lockup svg { width: 54px; height: 54px; }
+  .word { font-size: 32px; letter-spacing: -0.02em; line-height: 1; font-weight: 700; }
+  .word span { font-weight: 400; }
+  .bottom { display: grid; grid-template-columns: auto 1fr; gap: 20px; padding: 18px 20px 20px; align-items: center; border-top: 1px solid #eee; }
+  .icons { display: flex; gap: 12px; align-items: center; }
+  .app { width: 56px; height: 56px; border-radius: 14px; display: grid; place-items: center; box-shadow: 0 2px 6px rgba(0,0,0,.18); }
+  .app svg { width: 40px; height: 40px; }
+  .fav { width: 20px; height: 20px; }
+  .ui { border: 1px solid #e3e3e3; border-radius: 10px; overflow: hidden; font-size: 12px; }
+  .ui .bar { display: flex; align-items: center; gap: 6px; padding: 7px 10px; background: #fff; border-bottom: 1px solid #eee; font-weight: 700; }
+  .ui .bar svg { width: 16px; height: 16px; }
+  .ui .body { padding: 10px; display: flex; gap: 10px; align-items: center; }
+  .ui .tabs { display: flex; gap: 2px; }
+  .ui .tab { padding: 4px 8px; border-radius: 6px 6px 0 0; color: #777; }
+  .ui .tab.on { background: #fff; color: #222; font-weight: 600; border: 1px solid #e3e3e3; border-bottom: none; }
+  .ui .btn { padding: 6px 10px; border-radius: 6px; color: #fff; font-weight: 600; margin-left: auto; }
+  .ui .mk { width: 20px; height: 20px; border-radius: 50%; color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 11px; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+  .cr { font-size: 11px; color: #777; padding: 0 20px 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>BuildStory – logo 5 "In aanbouw" in biobased kleuren</h1>
+  <p>Zes paletten met aardetinten: mos, leem, stro, eikenhout, hennep, terracotta en kalk. Per palet zie je het logo op licht en donker, het app-icoon, de favicon en een stukje van de app (tab, knop en detailbolletjes).</p>
+</header>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="logo" viewBox="0 0 64 64">
+      <path d="M38 55 H11 V30 L32 12 L43.5 22" fill="none" stroke="var(--house)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M50 28 L53 30.5 V55 H47" fill="none" stroke="var(--house)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="0.1 8.5"/>
+      <circle cx="46.5" cy="24.8" r="4.6" fill="var(--pen)"/>
+    </symbol>
+  </defs>
+</svg>
+<main class="grid" id="grid"></main>
+<script>
+const P = [
+  { name: "Mos & Leem", idea: "Donker mosgroen met een leemkleurige pen. Rustig en natuurlijk; dicht bij de huidige oranje stijl, maar aardser.",
+    ink: "#2f3b2c", accent: "#b8643c", primary: "#4a6b3a", bg: "#f4f1ea", dark: "#24301f", accentDark: "#d98a5f" },
+  { name: "Stro & Eik", idea: "Eikenbruin met strogoud. Warm en ambachtelijk, past bij hout, stro en leem.",
+    ink: "#4a3826", accent: "#b9861f", primary: "#7a5a2e", bg: "#f7f2e4", dark: "#3a2c1d", accentDark: "#e2b44e" },
+  { name: "Hennep", idea: "Olijf- en hennepgroen op een lichte vezeltint. Fris en duidelijk 'groen', zonder fel te worden.",
+    ink: "#33362b", accent: "#6f8a2e", primary: "#5d7228", bg: "#f3f2e8", dark: "#2a2d22", accentDark: "#a6c25a" },
+  { name: "Bos & Terracotta", idea: "Diep bosgroen met terracotta. Het meeste contrast en het meest 'merk'; groen staat voor biobased, terracotta voor klei.",
+    ink: "#1f3a2b", accent: "#d2693c", primary: "#2f5a41", bg: "#f2efe8", dark: "#183024", accentDark: "#e98a5c" },
+  { name: "Houtvezel & Blad", idea: "Bruin als houtvezelplaat met bladgroen als pen. Zacht en huiselijk.",
+    ink: "#5a4632", accent: "#5f7f42", primary: "#55703a", bg: "#f5efe4", dark: "#43341f", accentDark: "#9cc07a" },
+  { name: "Kalk & Salie", idea: "Grafiet en saliegroen op kalkwit. Licht, modern en Scandinavisch.",
+    ink: "#2e3b36", accent: "#6b8a66", primary: "#4f6b5e", bg: "#f3f3ee", dark: "#25302c", accentDark: "#a9c4a3" },
+];
+function lum(h) { const c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; }
+const cr = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return ((x + 0.05) / (y + 0.05)).toFixed(1); };
+const logo = (house, pen, cls = "") => `<svg class="${cls}" style="--house:${house};--pen:${pen}" aria-hidden="true"><use href="#logo"/></svg>`;
+document.getElementById("grid").innerHTML = P.map((p, i) => `
+<section class="opt">
+  <div class="head"><span class="nr" style="background:${p.primary}">${String.fromCharCode(65 + i)}</span><h2>${p.name}</h2></div>
+  <p class="idea">${p.idea}</p>
+  <div class="swatches">
+    ${[["Tekst/huis", p.ink], ["Pen/bolletje", p.accent], ["Knoppen", p.primary], ["Achtergrond", p.bg], ["Donker", p.dark]].map(([n, c]) => `<span class="sw"><i style="background:${c}"></i>${n} ${c}</span>`).join("")}
+  </div>
+  <div class="panes">
+    <div class="pane" style="background:${p.bg}"><div class="lockup">${logo(p.ink, p.accent)}<span class="word" style="color:${p.ink}">Build<span style="color:${p.accent}">Story</span></span></div></div>
+    <div class="pane" style="background:${p.dark}"><div class="lockup">${logo("#fff", p.accentDark)}<span class="word" style="color:#fff">Build<span style="color:${p.accentDark}">Story</span></span></div></div>
+  </div>
+  <div class="bottom">
+    <div class="icons">
+      <span class="app" style="background:${p.bg}">${logo(p.ink, p.accent)}</span>
+      <span class="app" style="background:${p.primary}">${logo("#fff", p.accentDark)}</span>
+      ${logo(p.ink, p.accent, "fav")}
+    </div>
+    <div class="ui" style="background:${p.bg}">
+      <div class="bar">${logo(p.ink, p.accent)}<span style="color:${p.ink}">BuildStory</span></div>
+      <div class="body">
+        <div class="tabs"><span class="tab on">Begane grond</span><span class="tab">Foto's</span></div>
+        <span class="mk" style="background:${p.accent}">1</span><span class="mk" style="background:${p.accent}">2</span>
+        <span class="btn" style="background:${p.primary}">+ Nieuw detail</span>
+      </div>
+    </div>
+  </div>
+  <p class="cr">Contrast: tekst ${cr(p.ink, p.bg)} : 1 · witte tekst op knop ${cr("#ffffff", p.primary)} : 1 · pen/bolletje ${cr(p.accent, "#ffffff")} : 1 op wit (min. 4,5 voor tekst, 3 voor iconen)</p>
+</section>`).join("");
+</script>
+</body>
+</html>
