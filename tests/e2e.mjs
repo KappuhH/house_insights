@@ -260,6 +260,25 @@ try {
   assert(await page.getByRole("button", { name: "+ Foto's uploaden" }).count() === 0, "geen upload in deellink");
   ok("deellink werkt alleen-lezen zonder in te loggen");
 
+  // Gast plaatst een opmerking op de plattegrond
+  await page.getByRole("tab", { name: "Begane grond" }).click();
+  await page.locator(".side").getByRole("button", { name: "Opmerking plaatsen" }).click();
+  await page.locator(".banner").waitFor();
+  pb = await page.locator(".plan img").boundingBox();
+  await page.mouse.click(pb.x + pb.width * 0.62, pb.y + pb.height * 0.4);
+  await dialog().locator("input[name=author]").fill("Jan (aannemer)");
+  await dialog().locator("textarea[name=body]").fill("Hier zit een leiding in de vloer, graag even overleggen.");
+  await dialog().getByRole("button", { name: "Plaatsen" }).click();
+  await page.locator(".marker.comment").waitFor();
+  const gc = await page.evaluate(() => window.__MOCK_DB__.comments[0]);
+  assert(gc && gc.is_guest && gc.author_name === "Jan (aannemer)" && Math.abs(gc.x - 62) < 1, "gastopmerking " + JSON.stringify(gc));
+  assert((await page.getByRole("tab", { name: /Opmerkingen/ }).textContent()).includes("(1)"), "tab telt 1");
+  await shot("08a-gast-opmerking");
+  await page.locator(".marker.comment").click();
+  assert(await dialog().getByRole("button", { name: /Afhandelen/ }).count() === 0, "gast kan niet afhandelen");
+  await dialog().getByRole("button", { name: "Sluiten" }).click();
+  ok("gast plaatst opmerking op de plattegrond (zonder beheerrechten)");
+
   // Terugval als de functie faalt: gegevens zichtbaar, met melding
   await page.evaluate(() => { window.__MOCK_FUNCTION_FAILS__ = true; });
   await page.goto(BASE + "#/");
@@ -275,8 +294,34 @@ try {
   await page.fill("input[name=email]", "test@example.com");
   await page.fill("input[name=password]", "geheim123");
   await page.locator("form button[type=submit]").click();
+  await page.locator(".card.project", { hasText: "1 open opmerking" }).waitFor();
   await page.locator(".card.project").click();
+
+  // Eigenaar beheert opmerkingen
+  await page.getByRole("tab", { name: "Opmerkingen (1)" }).click();
+  await page.locator(".comment-card", { hasText: "leiding in de vloer" }).click();
+  await dialog().getByText("Jan (aannemer) (gast)").waitFor();
+  await dialog().getByRole("button", { name: "Afhandelen ✓" }).click();
+  await page.getByRole("tab", { name: "Opmerkingen (0)" }).waitFor();
+  assert(await page.locator(".comment-card").count() === 0, "open lijst leeg");
+  await page.locator("select[name=status]").selectOption("resolved");
+  await page.locator(".comment-card.resolved").click();
+  await dialog().getByRole("button", { name: "Heropenen" }).click();
+  await page.getByRole("tab", { name: "Opmerkingen (1)" }).waitFor();
+  ok("eigenaar handelt opmerking af en heropent hem");
+
+  await page.getByRole("tab", { name: "Begane grond" }).click();
+  await page.locator(".marker.comment").click();
+  await dialog().getByRole("button", { name: "Verwijderen" }).click();
+  await dialog().getByRole("button", { name: "Verwijderen" }).click();
+  await page.getByRole("tab", { name: "Opmerkingen (0)" }).waitFor();
+  assert(await page.evaluate(() => window.__MOCK_DB__.comments.length) === 0, "opmerking weg");
+  ok("eigenaar verwijdert opmerking");
+
   await page.getByRole("button", { name: "Gedeeld ✓" }).click();
+  await dialog().locator(".share-option input").uncheck();
+  await page.waitForFunction(() => window.__MOCK_DB__.projects[0].share_comments === false);
+  ok("eigenaar zet opmerkingen van gasten uit");
   await dialog().getByRole("button", { name: "Link intrekken" }).click();
   await dialog().getByRole("button", { name: "Deellink aanmaken" }).waitFor();
   await dialog().getByRole("button", { name: "Sluiten" }).click();
@@ -306,7 +351,7 @@ try {
   await page.getByRole("tab", { name: "1e verdieping" }).click();
   await page.locator(".side").getByRole("button", { name: "Verwijderen", exact: true }).click();
   await dialog().getByRole("button", { name: "Verwijderen" }).click();
-  await page.waitForFunction(() => document.querySelectorAll(".tabs .tab[role=tab]").length === 3);
+  await page.getByRole("tab", { name: "1e verdieping" }).waitFor({ state: "detached" });
   ok("plattegrond verwijderd");
 
   const filesBefore = await page.evaluate(() => window.__MOCK_FILES__.size);

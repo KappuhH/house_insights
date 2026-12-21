@@ -333,7 +333,7 @@ export function shareDialog(bundle, onDone) {
       const create = h("button", { class: "btn primary", type: "button" }, "Deellink aanmaken");
       create.addEventListener("click", busy(create, () => setToken(crypto.randomUUID())));
       body.append(
-        h("p", {}, "Met een deellink kan iedereen die de link heeft dit project bekijken, zonder account. Wijzigen kan niet."),
+        h("p", {}, "Met een deellink kan iedereen die de link heeft dit project bekijken, zonder account. Wijzigen kan niet; opmerkingen plaatsen op de plattegronden wel (dat kun je uitzetten)."),
         h("div", { class: "form-actions" }, create));
       return;
     }
@@ -347,11 +347,45 @@ export function shareDialog(bundle, onDone) {
     renew.addEventListener("click", busy(renew, () => setToken(crypto.randomUUID())));
     const revoke = h("button", { class: "btn danger-outline", type: "button" }, "Link intrekken");
     revoke.addEventListener("click", busy(revoke, () => setToken(null)));
+    const allow = h("input", { type: "checkbox", checked: Boolean(bundle.project.share_comments) });
+    allow.addEventListener("change", busy(allow, async () => {
+      bundle.project = await api.updateProject(bundle.project.id, { share_comments: allow.checked });
+      toast(allow.checked ? "Gasten kunnen opmerkingen plaatsen" : "Opmerkingen van gasten staan uit", "ok");
+      onDone?.();
+    }));
     body.append(
       h("p", {}, "Iedereen met deze link kan het project bekijken (alleen lezen):"),
       h("div", { class: "row-wrap nowrap" }, input, copy),
+      h("label", { class: "check share-option" }, allow, " Gasten met de link mogen opmerkingen plaatsen op de plattegronden"),
       h("p", { class: "hint" }, "Met \"Nieuwe link maken\" of \"Link intrekken\" werkt de oude link niet meer. Wie het project al open heeft, ziet de afbeeldingen nog maximaal 6 uur."),
       h("div", { class: "form-actions spread" }, revoke, renew));
   }
   render();
+}
+
+// --- Opmerking --------------------------------------------------------------
+
+const GUEST_NAME_KEY = "buildstory-guest-name";
+
+export function commentForm({ guest, floorName, onSubmit }) {
+  let saved = "";
+  try { saved = localStorage.getItem(GUEST_NAME_KEY) || ""; } catch { /* geen opslag */ }
+  formModal({
+    title: "Opmerking plaatsen",
+    submitLabel: "Plaatsen",
+    fields: [
+      h("p", { class: "hint" }, `Op ${floorName}, op de plek waar je net klikte.`),
+      guest ? field("Je naam", h("input", { name: "author", maxlength: "80", required: true, value: saved, autocomplete: "name", placeholder: "bijv. Jan (aannemer)" })) : null,
+      field("Opmerking", h("textarea", { name: "body", rows: "4", maxlength: "2000", required: true, placeholder: "Wat wil je kwijt over deze plek?" })),
+      guest ? h("small", { class: "field-hint" }, "Je opmerking is zichtbaar voor iedereen met deze link en voor de eigenaar van het project.") : null,
+    ],
+    onSubmit: async (fd) => {
+      const body = String(fd.get("body") || "").trim();
+      const author = guest ? String(fd.get("author") || "").trim() : "Eigenaar";
+      if (!body) throw new Error("Schrijf een opmerking.");
+      if (guest && !author) throw new Error("Vul je naam in.");
+      if (guest) { try { localStorage.setItem(GUEST_NAME_KEY, author); } catch { /* geen opslag */ } }
+      await onSubmit({ body, author });
+    },
+  });
 }

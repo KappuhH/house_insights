@@ -109,3 +109,63 @@ update projects set share_token = null where id = 'aaaaaaaa-0000-0000-0000-00000
 reset role;
 select pg_temp.as_user(null);
 select 'Na intrekken: ' || coalesce(get_shared_project('bbbbbbbb-0000-4000-8000-000000000001')::text, 'null');
+
+-- Opmerkingen via de deellink
+reset role;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+update projects set share_token = 'bbbbbbbb-0000-4000-8000-000000000003' where id = 'aaaaaaaa-0000-0000-0000-000000000003';
+reset role;
+select pg_temp.as_user(null);
+select 'Gast plaatst opmerking: ' || (add_shared_comment('bbbbbbbb-0000-4000-8000-000000000003',
+  (select (get_shared_project('bbbbbbbb-0000-4000-8000-000000000003')->'floors'->0->>'id')::uuid), 120, 40, '  Klopt deze maat?  ', 'Aannemer')->>'body');
+select 'Gast ziet open opmerkingen: ' || jsonb_array_length(get_shared_project('bbbbbbbb-0000-4000-8000-000000000003')->'comments');
+do $$ begin
+  begin
+    perform add_shared_comment('bbbbbbbb-0000-4000-8000-000000000009', gen_random_uuid(), 1, 1, 'x', 'y');
+    raise exception 'FOUT: fout token geaccepteerd';
+  exception when no_data_found then raise notice 'OK: opmerking met fout token geweigerd';
+  end;
+  begin
+    perform add_shared_comment('bbbbbbbb-0000-4000-8000-000000000003', 'f0000000-0000-0000-0000-000000000002', 1, 1, 'x', 'y');
+    raise exception 'FOUT: plattegrond van ander project geaccepteerd';
+  exception when no_data_found then raise notice 'OK: plattegrond van ander project geweigerd';
+  end;
+  begin
+    perform add_shared_comment('bbbbbbbb-0000-4000-8000-000000000003',
+      (select (get_shared_project('bbbbbbbb-0000-4000-8000-000000000003')->'floors'->0->>'id')::uuid), 1, 1, '   ', 'y');
+    raise exception 'FOUT: lege opmerking geaccepteerd';
+  exception when invalid_parameter_value then raise notice 'OK: lege opmerking geweigerd';
+  end;
+  begin
+    perform count(*) from comments;
+    raise exception 'FOUT: anoniem leest comments-tabel';
+  exception when insufficient_privilege then raise notice 'OK: anoniem kan comments-tabel niet lezen';
+  end;
+end $$;
+reset role;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select 'Andere gebruiker ziet opmerkingen: ' || count(*) from comments;
+reset role;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select 'Eigenaar ziet: ' || count(*) || ', x afgekapt op ' || max(x) || ', auteur ' || max(author_name) from comments;
+update comments set resolved_at = now();
+reset role;
+select pg_temp.as_user(null);
+select 'Gast na afhandelen: ' || jsonb_array_length(get_shared_project('bbbbbbbb-0000-4000-8000-000000000003')->'comments') || ' open';
+reset role;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+update projects set share_comments = false where id = 'aaaaaaaa-0000-0000-0000-000000000003';
+reset role;
+select pg_temp.as_user(null);
+do $$ begin
+  begin
+    perform add_shared_comment('bbbbbbbb-0000-4000-8000-000000000003',
+      (select (get_shared_project('bbbbbbbb-0000-4000-8000-000000000003')->'floors'->0->>'id')::uuid), 1, 1, 'x', 'y');
+    raise exception 'FOUT: opmerking geaccepteerd terwijl het uit staat';
+  exception when insufficient_privilege then raise notice 'OK: opmerkingen uitgezet door eigenaar';
+  end;
+end $$;
+reset role;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+delete from comments;
+select 'Eigenaar verwijdert: ' || count(*) || ' over' from comments;

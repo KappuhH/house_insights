@@ -74,6 +74,25 @@ create table if not exists public.photos (
   foreign key (floor_id, project_id) references public.floors (id, project_id) on delete set null (floor_id)
 );
 
+-- Mogen gasten met de deellink opmerkingen plaatsen?
+alter table public.projects add column if not exists share_comments boolean not null default true;
+
+-- Opmerkingen op een plattegrond, van gasten (via de deellink) of van de eigenaar.
+create table if not exists public.comments (
+  id           uuid primary key default gen_random_uuid(),
+  project_id   uuid not null references public.projects (id) on delete cascade,
+  floor_id     uuid not null,
+  x            real not null check (x between 0 and 100),
+  y            real not null check (y between 0 and 100),
+  body         text not null check (length(btrim(body)) between 1 and 2000),
+  author_name  text not null default 'Gast' check (length(btrim(author_name)) between 1 and 80),
+  is_guest     boolean not null default true,
+  created_at   timestamptz not null default now(),
+  resolved_at  timestamptz,
+  foreign key (floor_id, project_id) references public.floors (id, project_id) on delete cascade
+);
+create index if not exists comments_project_idx on public.comments (project_id, created_at);
+
 -- Als de plattegrond van een foto wordt verwijderd, vervalt ook de positie.
 create or replace function public.photos_clear_position()
 returns trigger language plpgsql as $$
@@ -131,14 +150,15 @@ alter table public.floors         enable row level security;
 alter table public.details        enable row level security;
 alter table public.detail_markers enable row level security;
 alter table public.photos         enable row level security;
+alter table public.comments       enable row level security;
 
-revoke all on public.projects, public.floors, public.details, public.detail_markers, public.photos from anon;
+revoke all on public.projects, public.floors, public.details, public.detail_markers, public.photos, public.comments from anon;
 grant select, insert, update, delete
-  on public.projects, public.floors, public.details, public.detail_markers, public.photos
+  on public.projects, public.floors, public.details, public.detail_markers, public.photos, public.comments
   to authenticated;
 -- De Edge Function "shared-project" leest als service_role (voor deellinks).
 grant select
-  on public.projects, public.floors, public.details, public.detail_markers, public.photos
+  on public.projects, public.floors, public.details, public.detail_markers, public.photos, public.comments
   to service_role;
 
 drop policy if exists "eigenaar" on public.projects;
@@ -163,6 +183,11 @@ create policy "eigenaar" on public.detail_markers for all to authenticated
 
 drop policy if exists "eigenaar" on public.photos;
 create policy "eigenaar" on public.photos for all to authenticated
+  using (public.is_project_owner(project_id))
+  with check (public.is_project_owner(project_id));
+
+drop policy if exists "eigenaar" on public.comments;
+create policy "eigenaar" on public.comments for all to authenticated
   using (public.is_project_owner(project_id))
   with check (public.is_project_owner(project_id));
 
@@ -205,7 +230,8 @@ create or replace function public.get_shared_project(p_token uuid)
 returns jsonb
 language sql stable security definer set search_path = '' as $$
   select jsonb_build_object(
-    'project', jsonb_build_object('id', p.id, 'name', p.name, 'description', p.description),
+    'project', jsonb_build_object('id', p.id, 'name', p.name, 'description', p.description,
+                                  'share_comments', p.share_comments),
     'floors', (select coalesce(jsonb_agg(to_jsonb(f) - 'project_id'), '[]'::jsonb)
                from public.floors f where f.project_id = p.id),
     'details', (select coalesce(jsonb_agg(to_jsonb(d) - 'project_id'), '[]'::jsonb)
@@ -213,7 +239,10 @@ language sql stable security definer set search_path = '' as $$
     'markers', (select coalesce(jsonb_agg(to_jsonb(m) - 'project_id'), '[]'::jsonb)
                 from public.detail_markers m where m.project_id = p.id),
     'photos', (select coalesce(jsonb_agg(to_jsonb(ph) - 'project_id'), '[]'::jsonb)
-               from public.photos ph where ph.project_id = p.id)
+               from public.photos ph where ph.project_id = p.id),
+    -- Gasten zien alleen open opmerkingen.
+    'comments', (select coalesce(jsonb_agg(to_jsonb(c) - 'project_id' order by c.created_at), '[]'::jsonb)
+                 from public.comments c where c.project_id = p.id and c.resolved_at is null)
   )
   from public.projects p
   where p_token is not null and p.share_token = p_token;
@@ -221,3 +250,45 @@ $$;
 
 revoke all on function public.get_shared_project(uuid) from public;
 grant execute on function public.get_shared_project(uuid) to anon, authenticated, service_role;
+
+-- Opmerking plaatsen via de deellink (zonder account).
+create or replace function public.add_shared_comment(
+  p_token uuid, p_floor_id uuid, p_x real, p_y real, p_body text, p_author text)
+returns jsonb
+language plpgsql volatile security definer set search_path = '' as $$
+declare
+  pid uuid;
+  allowed boolean;
+  recent integer;
+  row public.comments;
+begin
+  select p.id, p.share_comments into pid, allowed
+  from public.projects p where p_token is not null and p.share_token = p_token;
+  if pid is null then
+    raise exception 'Link niet gevonden of ingetrokken' using errcode = 'P0002';
+  end if;
+  if not allowed then
+    raise exception 'Opmerkingen plaatsen staat uit voor dit project' using errcode = '42501';
+  end if;
+  if not exists (select 1 from public.floors f where f.id = p_floor_id and f.project_id = pid) then
+    raise exception 'Plattegrond niet gevonden' using errcode = 'P0002';
+  end if;
+  if length(btrim(coalesce(p_body, ''))) not between 1 and 2000 then
+    raise exception 'Een opmerking moet 1 tot 2000 tekens hebben' using errcode = '22023';
+  end if;
+  -- Eenvoudige rem op misbruik: max. 30 opmerkingen per kwartier per project.
+  select count(*) into recent from public.comments c
+  where c.project_id = pid and c.is_guest and c.created_at > now() - interval '15 minutes';
+  if recent >= 30 then
+    raise exception 'Te veel opmerkingen in korte tijd. Probeer het later opnieuw.' using errcode = '54000';
+  end if;
+
+  insert into public.comments (project_id, floor_id, x, y, body, author_name, is_guest)
+  values (pid, p_floor_id, least(100, greatest(0, p_x)), least(100, greatest(0, p_y)), btrim(p_body),
+          coalesce(nullif(left(btrim(coalesce(p_author, '')), 80), ''), 'Gast'), true)
+  returning * into row;
+  return to_jsonb(row) - 'project_id';
+end $$;
+
+revoke all on function public.add_shared_comment(uuid, uuid, real, real, text, text) from public;
+grant execute on function public.add_shared_comment(uuid, uuid, real, real, text, text) to anon, authenticated;

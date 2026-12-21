@@ -19,7 +19,7 @@ async function route() {
   if (!configured) return setupView();
   if (a === "share" && b) {
     renderUser(null);
-    return projectRoute(seq, { key: "share:" + b, load: () => api.loadShared(b), readonly: true, base: `#/share/${encodeURIComponent(b)}`, tab: c });
+    return projectRoute(seq, { key: "share:" + b, load: () => api.loadShared(b), readonly: true, shareToken: b, base: `#/share/${encodeURIComponent(b)}`, tab: c });
   }
   if (!state.session) { renderUser(null); state.bundle = null; state.bundleKey = null; return authView(); }
   renderUser(state.session.user);
@@ -51,7 +51,7 @@ function errorView(err, back = true) {
 
 // --- Project ----------------------------------------------------------------
 
-async function projectRoute(seq, { key, load, readonly, base, tab }) {
+async function projectRoute(seq, { key, load, readonly, shareToken, base, tab }) {
   try {
     if (state.bundleKey !== key || !state.bundle) {
       loading();
@@ -61,7 +61,7 @@ async function projectRoute(seq, { key, load, readonly, base, tab }) {
       state.bundleKey = key;
     }
     const show = (t) => renderProject({
-      root: app, bundle: state.bundle, readonly, base, tab: t,
+      root: app, bundle: state.bundle, readonly, shareToken, base, tab: t,
       go: (next) => {
         const target = base + (next ? "/" + next : "");
         if (location.hash === target) show(next); else location.hash = target;
@@ -101,7 +101,10 @@ async function projectsView(seq) {
     projects.length
       ? h("div", { class: "cards" }, projects.map((p) => h("a", { class: "card project", href: "#/p/" + p.id },
         h("div", { class: "card-body" },
-          h("div", { class: "card-title" }, h("strong", {}, p.name), p.share_token ? h("span", { class: "tag light" }, "Gedeeld") : null),
+          h("div", { class: "card-title" }, h("strong", {}, p.name),
+            h("span", { class: "row-wrap" },
+              p.open_comments ? h("span", { class: "tag comment-tag" }, `${p.open_comments} open opmerking${p.open_comments === 1 ? "" : "en"}`) : null,
+              p.share_token ? h("span", { class: "tag light" }, "Gedeeld") : null)),
           p.description ? h("p", { class: "clamp" }, p.description) : null,
           h("p", { class: "meta" }, "Aangemaakt " + formatDate(p.created_at))))))
       : h("div", { class: "empty" },
