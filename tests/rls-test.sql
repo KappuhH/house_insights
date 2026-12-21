@@ -169,3 +169,25 @@ reset role;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 delete from comments;
 select 'Eigenaar verwijdert: ' || count(*) || ' over' from comments;
+
+-- Schaal van een plattegrond
+reset role;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+update floors set scale_x1 = 10, scale_y1 = 50, scale_x2 = 60, scale_y2 = 50, scale_m = 5
+  where project_id = 'aaaaaaaa-0000-0000-0000-000000000003';
+do $$ begin
+  begin
+    update floors set scale_m = 5, scale_x1 = null where project_id = 'aaaaaaaa-0000-0000-0000-000000000003';
+    raise exception 'FOUT: halve schaal geaccepteerd';
+  exception when check_violation then raise notice 'OK: onvolledige schaal geweigerd';
+  end;
+  begin
+    update floors set scale_m = 0 where project_id = 'aaaaaaaa-0000-0000-0000-000000000003';
+    raise exception 'FOUT: schaal 0 geaccepteerd';
+  exception when check_violation then raise notice 'OK: schaal 0 geweigerd';
+  end;
+end $$;
+update projects set share_token = 'bbbbbbbb-0000-4000-8000-000000000004' where id = 'aaaaaaaa-0000-0000-0000-000000000003';
+reset role;
+select pg_temp.as_user(null);
+select 'Gast ziet schaal: ' || (get_shared_project('bbbbbbbb-0000-4000-8000-000000000004')->'floors'->0->>'scale_m') || ' m';

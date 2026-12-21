@@ -104,6 +104,37 @@ try {
   assert(tabs[0] === "Begane grond", "volgorde terug: " + tabs);
   ok("volgorde van tabs aanpassen");
 
+  // Schaal instellen (eigenaar, beheer) en meten
+  await page.getByRole("tab", { name: "Begane grond" }).click();
+  await page.locator(".measure-aside").getByText("Stel eerst een referentieafstand in").waitFor();
+  await page.getByRole("button", { name: "Schaal instellen" }).click();
+  let ib = await page.locator(".plan img").boundingBox();
+  await page.mouse.click(ib.x + ib.width * 0.2, ib.y + ib.height * 0.5);
+  await page.mouse.click(ib.x + ib.width * 0.7, ib.y + ib.height * 0.5);
+  await dialog().locator("input[name=meters]").fill("5");
+  await dialog().getByRole("button", { name: "Schaal opslaan" }).click();
+  await page.getByText("5,00 m (referentie)").waitFor();
+  const sc = await page.evaluate(() => window.__MOCK_DB__.floors.find((f) => f.name === "Begane grond"));
+  assert(sc.scale_m === 5 && Math.abs(sc.scale_x1 - 20) < 0.5 && Math.abs(sc.scale_x2 - 70) < 0.5, "schaal " + JSON.stringify(sc));
+  ok("referentieafstand ingesteld (5 m)");
+
+  await page.getByRole("button", { name: "📏 Afstand meten" }).click();
+  ib = await page.locator(".plan img").boundingBox();
+  await page.mouse.click(ib.x + ib.width * 0.2, ib.y + ib.height * 0.5);
+  await page.mouse.click(ib.x + ib.width * 0.7, ib.y + ib.height * 0.5);
+  await page.locator(".measure-banner", { hasText: "Totaal: 5,00 m" }).waitFor();
+  // 1 m = 10% van de breedte in pixels; 1 m omlaag = 0,1·W/H van de hoogte
+  const dy = 0.1 * sc.width / sc.height;
+  await page.mouse.click(ib.x + ib.width * 0.7, ib.y + ib.height * (0.5 + dy));
+  const total = await page.locator(".measure-total strong").textContent();
+  assert(/^Totaal: (5,9\d|6,0\d) m$/.test(total), "totaal na tweede deel: " + total);
+  await shot("03a-meten");
+  await page.getByRole("button", { name: "Ongedaan maken" }).click();
+  await page.locator(".measure-banner", { hasText: "Totaal: 5,00 m" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".measure-banner").waitFor({ state: "hidden" });
+  ok("afstand gemeten over twee delen (" + total + "), ongedaan maken en stoppen");
+
   // Nieuw detail vanuit de plattegrond en plaatsen
   await page.getByRole("tab", { name: "Begane grond" }).click();
   await page.getByRole("button", { name: "+ Nieuw detail en plaatsen" }).click();
@@ -260,8 +291,18 @@ try {
   assert(await page.getByRole("button", { name: "+ Foto's uploaden" }).count() === 0, "geen upload in deellink");
   ok("deellink werkt alleen-lezen zonder in te loggen");
 
-  // Gast plaatst een opmerking op de plattegrond
+  // Gast kan meten (schaal is ingesteld), maar ziet geen schaalknoppen
   await page.getByRole("tab", { name: "Begane grond" }).click();
+  assert(await page.getByRole("button", { name: "Schaal instellen" }).count() === 0, "gast kan geen schaal instellen");
+  await page.getByRole("button", { name: "📏 Afstand meten" }).click();
+  pb = await page.locator(".plan img").boundingBox();
+  await page.mouse.click(pb.x + pb.width * 0.2, pb.y + pb.height * 0.3);
+  await page.mouse.click(pb.x + pb.width * 0.45, pb.y + pb.height * 0.3);
+  await page.locator(".measure-banner", { hasText: "Totaal: 2,50 m" }).waitFor();
+  await page.getByRole("button", { name: "Klaar" }).click();
+  ok("gast meet afstand via de deellink (2,50 m)");
+
+  // Gast plaatst een opmerking op de plattegrond
   await page.locator(".side").getByRole("button", { name: "Opmerking plaatsen" }).click();
   await page.locator(".banner").waitFor();
   pb = await page.locator(".plan img").boundingBox();

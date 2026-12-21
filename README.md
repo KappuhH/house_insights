@@ -7,6 +7,7 @@
 - Foto's uploaden met bouwfase (algemeen, sloopfase, ruwbouw, afbouw), soort (detail, overzicht, impressie), gekoppeld detail en een locatie op de plattegrond. Filteren op al deze kenmerken.
 - Beheer: alles achteraf wijzigen, verplaatsen (bolletjes slepen) of verwijderen.
 - Delen: per project een leeslink waarmee anderen zonder account kunnen meekijken. De link kun je intrekken of vervangen.
+- Meten: de eigenaar stelt per plattegrond één keer een referentieafstand in (Beheer → Meten → Schaal instellen: klik begin en einde van een bekende maat en vul de lengte in meters in). Daarna kan iedereen, ook gasten met de deellink, afstanden meten door punten aan te klikken, ook over meerdere delen met een totaal. Shift houdt de lijn recht, Backspace maakt het laatste punt ongedaan, Esc stopt.
 - Opmerkingen: gasten met de deellink plaatsen opmerkingen op een plek in de plattegrond (met hun naam). De eigenaar ziet ze in de tab Opmerkingen en kan ze afhandelen, heropenen, verplaatsen of verwijderen. Per project uit te zetten in het venster Delen.
 
 De app is een statische website (GitHub Pages) met [Supabase](https://supabase.com) voor login, database en bestandsopslag. Alles is privé: de database en bestanden zijn beveiligd met Row Level Security, en de deellink loopt via een Edge Function.
