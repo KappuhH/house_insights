@@ -1,10 +1,49 @@
-# house_insights
+# BuildStory
 
-Simpele website met de plattegronden van Den Blieklaan 60 (Soest) en klikbare principedetails.
+**BuildStory** vertelt het verhaal van je verbouwing: per project plattegronden, principedetails en bouwfoto's op één plek.
 
-Open `index.html` in een browser (of host via GitHub Pages).
+- Inloggen met e-mail en wachtwoord; elke gebruiker heeft zijn eigen projecten.
+- Per project: plattegronden uploaden (PDF of afbeelding, met paginakeuze en bijsnijden), principedetails toevoegen (PDF of afbeelding) en als genummerd bolletje op één of meer plattegronden plaatsen.
+- Foto's uploaden met bouwfase (algemeen, sloopfase, ruwbouw, afbouw), soort (detail, overzicht, impressie), gekoppeld detail en een locatie op de plattegrond. Filteren op al deze kenmerken.
+- Beheer: alles achteraf wijzigen, verplaatsen (bolletjes slepen) of verwijderen.
+- Delen: per project een leeslink waarmee anderen zonder account kunnen meekijken. De link kun je intrekken of vervangen.
 
-## Een detail toevoegen
-1. Zet de afbeelding (PNG) en eventueel de PDF in `assets/details/`.
-2. Voeg in `data.js` een item toe aan `details` van de juiste verdieping.
-3. Bepaal de positie: open de site met `?edit` achter de URL (bijv. `index.html?edit`) en klik op de plek in de plattegrond; je krijgt de `x`/`y` waarden in procenten.
+De app is een statische website (GitHub Pages) met [Supabase](https://supabase.com) voor login, database en bestandsopslag. Alles is privé: de database en bestanden zijn beveiligd met Row Level Security, en de deellink loopt via een Edge Function.
+
+## Eenmalig instellen
+
+### 1. Supabase-project aanmaken
+1. Maak een gratis account op [supabase.com](https://supabase.com) en klik op **New project**. Kies regio **West EU (Ireland)** of **Central EU (Frankfurt)**.
+2. Ga naar **SQL Editor → New query**, plak de inhoud van [`supabase/schema.sql`](supabase/schema.sql) en klik op **Run**. Dit maakt de tabellen, de beveiliging en de privé bucket `project-files` aan.
+
+### 2. Edge Function voor deellinks
+1. Ga naar **Edge Functions → Deploy a new function → Via Editor**.
+2. Noem de functie precies `shared-project`, plak de inhoud van [`supabase/functions/shared-project/index.ts`](supabase/functions/shared-project/index.ts) en klik op **Deploy**.
+3. Open de functie → **Details** en zet **Verify JWT with legacy secret** (of "Enforce JWT verification") **uit**. De functie controleert zelf het deeltoken.
+
+Met de Supabase CLI kan het ook: `supabase functions deploy shared-project --no-verify-jwt`.
+
+### 3. Inloggen instellen
+1. **Authentication → URL Configuration**: zet **Site URL** op het adres van de app, bijv. `https://kappuhh.github.io/house_insights/`, en voeg dat adres ook toe bij **Redirect URLs**.
+2. Maak je account aan via de app ("Account aanmaken") en bevestig je e-mail.
+3. Wil je niet dat anderen een account kunnen maken? Zet daarna **Authentication → Sign In / Providers → Allow new users to sign up** uit.
+
+### 4. App koppelen
+Vul in [`js/config.js`](js/config.js) de **Project URL** en de **publishable/anon key** in (Project Settings → API Keys). Die sleutel is bedoeld voor de browser en mag in de repository staan. Zet hier nooit de `service_role`/secret key.
+
+Push naar `main`; GitHub Pages publiceert de app op `https://kappuhh.github.io/house_insights/`.
+
+## Opslag
+Het gratis Supabase-plan heeft 1 GB bestandsopslag en 50 MB per bestand. Foto's worden in de browser verkleind tot max. 2000 px (± 0,3–0,8 MB), met een miniatuur van 480 px. Plattegronden worden opgeslagen als afbeelding van max. 3000 px; van een detail-PDF blijft ook het origineel bewaard.
+
+Let op: gratis Supabase-projecten worden gepauzeerd na een week zonder gebruik. Via het dashboard zet je ze met één klik weer aan; er gaat niets verloren.
+
+## Ontwikkelen en testen
+Er is geen buildstap; open de map met een willekeurige webserver, bijv. `python3 -m http.server 8765`.
+
+- `tests/run-db-tests.sh`: test `supabase/schema.sql` (tabellen, RLS, opslagbeleid) tegen een lokale Postgres 16+ met een nagebootste Supabase-omgeving.
+- `tests/e2e.mjs`: doorloopt de hele app in Chromium (Playwright) tegen een nagebootste Supabase-client (`tests/mock-supabase.js`).
+
+Externe bibliotheken staan in `vendor/`: supabase-js 2.120.1 en pdf.js 4.10.38.
+
+`legacy/` bevat de eerste, statische versie van de site met de vaste plattegronden van Den Blieklaan 60.

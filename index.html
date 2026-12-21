@@ -3,47 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Den Blieklaan 60 – Plattegronden</title>
-  <link rel="stylesheet" href="style.css">
+  <title>BuildStory</title>
+  <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
-  <header>
-    <h1>Den Blieklaan 60, Soest</h1>
-    <p class="sub">Plattegronden met principedetails. Klik op een genummerd bolletje om het detail te openen.</p>
-    <nav class="tabs" role="tablist" id="tabs"></nav>
+  <header class="topbar">
+    <a class="brand" href="#/">BuildStory</a>
+    <div id="user-box" class="user-box"></div>
   </header>
-
-  <main>
-    <div class="plan" id="plan">
-      <img id="plan-img" alt="">
-      <div id="markers"></div>
-    </div>
-    <aside>
-      <h2 id="floor-title"></h2>
-      <ol class="detail-list" id="detail-list"></ol>
-      <p class="hint" id="empty-hint" hidden>Voor deze verdieping zijn nog geen details toegevoegd.</p>
-    </aside>
-  </main>
-
-  <dialog id="detail-dialog">
-    <div class="dialog-head">
-      <div>
-        <span class="dialog-num" id="dlg-num"></span>
-        <h2 id="dlg-title"></h2>
-        <p id="dlg-desc"></p>
-      </div>
-      <button class="close" id="dlg-close" aria-label="Sluiten">×</button>
-    </div>
-    <a id="dlg-img-link" target="_blank" rel="noopener" title="Open op volle grootte">
-      <img id="dlg-img" alt="">
-    </a>
-    <p class="dialog-foot">
-      <a id="dlg-pdf" target="_blank" rel="noopener">Open PDF</a>
-      <span>Klik op de tekening om hem op volle grootte te openen.</span>
-    </p>
-  </dialog>
-
-  <script src="data.js"></script>
-  <script src="app.js"></script>
+  <main id="app" class="container"><p class="loading">Laden…</p></main>
+  <noscript>Deze app heeft JavaScript nodig.</noscript>
+  <script src="vendor/supabase.js"></script>
+  <script type="module" src="js/main.js"></script>
 </body>
 </html>

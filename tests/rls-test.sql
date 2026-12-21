@@ -1,0 +1,90 @@
+-- Test van schema.sql: twee gebruikers, eigendom, RLS en opslagbeleid.
+\set ON_ERROR_STOP on
+insert into auth.users values ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222');
+
+create function pg_temp.as_user(uid text) returns void language plpgsql as $$
+begin
+  perform set_config('request.jwt.claim.sub', coalesce(uid, ''), false);
+  if uid is null then execute 'set role anon'; else execute 'set role authenticated'; end if;
+end $$;
+
+-- Gebruiker A maakt een project met inhoud
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+insert into projects (id, name) values ('aaaaaaaa-0000-0000-0000-000000000001', 'Huis A');
+insert into floors (id, project_id, name, image_path) values
+  ('f0000000-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000001', 'BG', 'x');
+insert into details (id, project_id, number, title) values
+  ('d0000000-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000001', 1, 'Vloer');
+insert into detail_markers (project_id, detail_id, floor_id, x, y) values
+  ('aaaaaaaa-0000-0000-0000-000000000001', 'd0000000-0000-0000-0000-000000000001', 'f0000000-0000-0000-0000-000000000001', 10, 20);
+insert into photos (id, project_id, image_path, phase, kind, detail_id, floor_id, x, y) values
+  ('a0000000-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000001', 'p', 'ruwbouw', 'detail',
+   'd0000000-0000-0000-0000-000000000001', 'f0000000-0000-0000-0000-000000000001', 5, 5);
+insert into storage.objects (bucket_id, name) values ('project-files', 'aaaaaaaa-0000-0000-0000-000000000001/photos/p.jpg');
+select 'A ziet eigen projecten: ' || count(*) from projects;
+select 'A ziet eigen bestanden: ' || count(*) from storage.objects;
+
+-- Gebruiker B ziet niets van A en kan niets toevoegen aan A's project
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select 'B ziet projecten: ' || (select count(*) from projects) || ', foto''s: ' || (select count(*) from photos)
+  || ', bestanden: ' || (select count(*) from storage.objects);
+do $$ begin
+  begin
+    insert into floors (project_id, name, image_path) values ('aaaaaaaa-0000-0000-0000-000000000001', 'hack', 'x');
+    raise exception 'FOUT: B kon plattegrond toevoegen';
+  exception when insufficient_privilege then raise notice 'OK: B kan geen plattegrond toevoegen';
+  end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('project-files', 'aaaaaaaa-0000-0000-0000-000000000001/x.jpg');
+    raise exception 'FOUT: B kon bestand uploaden';
+  exception when insufficient_privilege then raise notice 'OK: B kan niet uploaden in project van A';
+  end;
+  begin
+    insert into storage.objects (bucket_id, name) values ('project-files', 'geen-uuid/x.jpg');
+    raise exception 'FOUT: ongeldig pad geaccepteerd';
+  exception when insufficient_privilege then raise notice 'OK: ongeldig pad geweigerd';
+  end;
+  begin
+    insert into projects (name, owner_id) values ('vals', '11111111-1111-1111-1111-111111111111');
+    raise exception 'FOUT: B kon project op naam van A maken';
+  exception when insufficient_privilege then raise notice 'OK: B kan geen project op naam van A maken';
+  end;
+end $$;
+update photos set caption = 'hack';
+delete from details;
+select 'B: update/delete raakt niets (details nog bij A)';
+
+-- Anoniem: geen toegang
+select pg_temp.as_user(null);
+do $$ begin
+  begin
+    perform count(*) from projects;
+    raise exception 'FOUT: anoniem kan projecten lezen';
+  exception when insufficient_privilege then raise notice 'OK: anoniem heeft geen toegang';
+  end;
+end $$;
+
+-- Terug naar A: integriteit
+reset role;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+select 'A details na B-delete: ' || count(*) from details;
+do $$ begin
+  begin
+    insert into projects (id, name) values ('aaaaaaaa-0000-0000-0000-000000000002', 'Huis A2');
+    insert into floors (id, project_id, name, image_path) values
+      ('f0000000-0000-0000-0000-000000000002', 'aaaaaaaa-0000-0000-0000-000000000002', 'BG2', 'x');
+    -- marker die een detail uit project 1 op een plattegrond van project 2 zet, moet falen
+    insert into detail_markers (project_id, detail_id, floor_id, x, y) values
+      ('aaaaaaaa-0000-0000-0000-000000000002', 'd0000000-0000-0000-0000-000000000001', 'f0000000-0000-0000-0000-000000000002', 1, 1);
+    raise exception 'FOUT: marker over projecten heen';
+  exception when foreign_key_violation then raise notice 'OK: koppeling tussen projecten geweigerd';
+  end;
+end $$;
+delete from floors where id = 'f0000000-0000-0000-0000-000000000001';
+select 'Na verwijderen plattegrond: markers ' || (select count(*) from detail_markers)
+  || ', foto floor/x: ' || coalesce((select floor_id::text from photos), 'null') || '/' || coalesce((select x::text from photos), 'null')
+  || ', foto project_id behouden: ' || (select (project_id is not null)::text from photos);
+delete from details;
+select 'Na verwijderen detail: foto detail_id ' || coalesce((select detail_id::text from photos), 'null');
+delete from projects where id = 'aaaaaaaa-0000-0000-0000-000000000001';
+select 'Na verwijderen project: foto''s ' || count(*) from photos;
