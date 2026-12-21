@@ -4,7 +4,7 @@
   const uid = () => crypto.randomUUID();
   const now = () => new Date().toISOString();
   const delay = (v) => new Promise((r) => setTimeout(() => r(v), 5));
-  const db = { projects: [], floors: [], details: [], detail_markers: [], photos: [] };
+  const db = { projects: [], floors: [], details: [], detail_markers: [], photos: [], comments: [] };
   const files = new Map();
   const objectUrls = new Map();
   const users = new Map();
@@ -15,7 +15,8 @@
   window.__MOCK_FILES__ = files;
 
   const defaults = {
-    projects: () => ({ owner_id: session?.user.id, description: "", share_token: null }),
+    projects: () => ({ owner_id: session?.user.id, description: "", share_token: null, share_comments: true }),
+    comments: () => ({ author_name: "Gast", is_guest: true, resolved_at: null }),
     floors: () => ({ sort_order: 0, width: null, height: null }),
     details: () => ({ description: "", image_path: null, pdf_path: null }),
     detail_markers: () => ({}),
@@ -26,10 +27,11 @@
 
   function cascade(table, row) {
     if (table === "projects") {
-      for (const t of ["floors", "details", "detail_markers", "photos"]) db[t] = db[t].filter((r) => r.project_id !== row.id);
+      for (const t of ["floors", "details", "detail_markers", "photos", "comments"]) db[t] = db[t].filter((r) => r.project_id !== row.id);
     }
     if (table === "floors") {
       db.detail_markers = db.detail_markers.filter((m) => m.floor_id !== row.id);
+      db.comments = db.comments.filter((c) => c.floor_id !== row.id);
       for (const p of db.photos) if (p.floor_id === row.id) Object.assign(p, { floor_id: null, x: null, y: null });
     }
     if (table === "details") {
@@ -101,8 +103,36 @@
     return objectUrls.get(path);
   };
 
+  function sharedData(token) {
+    const project = db.projects.find((p) => p.share_token && p.share_token === token);
+    if (!project) return null;
+    const strip = ({ project_id, ...r }) => r;
+    const of = (t) => db[t].filter((r) => r.project_id === project.id).map(strip);
+    return { project: { id: project.id, name: project.name, description: project.description, share_comments: project.share_comments },
+      floors: of("floors"), details: of("details"), markers: of("detail_markers"), photos: of("photos"),
+      comments: of("comments").filter((c) => !c.resolved_at) };
+  }
+
   window.__SUPABASE_MOCK__ = {
     from: (t) => new Query(t),
+    async rpc(name, args) {
+      await delay();
+      if (name === "get_shared_project") return { data: sharedData(args.p_token), error: null };
+      if (name === "add_shared_comment") {
+        const project = db.projects.find((p) => p.share_token && p.share_token === args.p_token);
+        if (!project) return { data: null, error: { message: "Link niet gevonden of ingetrokken" } };
+        if (!project.share_comments) return { data: null, error: { message: "Opmerkingen plaatsen staat uit voor dit project" } };
+        if (!db.floors.some((f) => f.id === args.p_floor_id && f.project_id === project.id)) return { data: null, error: { message: "Plattegrond niet gevonden" } };
+        const body = String(args.p_body || "").trim();
+        if (!body || body.length > 2000) return { data: null, error: { message: "Een opmerking moet 1 tot 2000 tekens hebben" } };
+        const row = { id: uid(), created_at: now(), project_id: project.id, floor_id: args.p_floor_id, x: args.p_x, y: args.p_y,
+          body, author_name: String(args.p_author || "").trim().slice(0, 80) || "Gast", is_guest: true, resolved_at: null };
+        db.comments.push(row);
+        const { project_id, ...out } = row;
+        return { data: out, error: null };
+      }
+      return { data: null, error: { message: "unknown rpc" } };
+    },
     auth: {
       getSession: () => delay({ data: { session }, error: null }),
       onAuthStateChange(cb) { listeners.add(cb); setTimeout(() => cb("INITIAL_SESSION", session), 0); return { data: { subscription: { unsubscribe: () => listeners.delete(cb) } } }; },
@@ -145,10 +175,12 @@
     functions: {
       async invoke(name, { body }) {
         await delay();
-        const project = db.projects.find((p) => p.share_token && p.share_token === body.token);
-        if (!project) return { data: null, error: { message: "404", context: { json: async () => ({ error: "Link niet gevonden of ingetrokken" }) } } };
-        const of = (t) => db[t].filter((r) => r.project_id === project.id).map((r) => ({ ...r }));
-        const out = { project: { id: project.id, name: project.name, description: project.description }, floors: of("floors"), details: of("details"), markers: of("detail_markers"), photos: of("photos"), urls: {} };
+        if (window.__MOCK_FUNCTION_FAILS__) {
+          return { data: null, error: { message: "Edge Function returned a non-2xx status code", context: { status: 500, json: async () => ({ error: "Serverfout", stage: "storage" }) } } };
+        }
+        const out = sharedData(body.token);
+        if (!out) return { data: null, error: { message: "404", context: { status: 404, json: async () => ({ error: "Link niet gevonden of ingetrokken" }) } } };
+        out.urls = {};
         for (const f of out.floors) out.urls[f.image_path] = signed(f.image_path);
         for (const d of out.details) for (const k of ["image_path", "pdf_path"]) if (d[k]) out.urls[d[k]] = signed(d[k]);
         for (const p of out.photos) for (const k of ["image_path", "thumb_path"]) if (p[k]) out.urls[p[k]] = signed(p[k]);

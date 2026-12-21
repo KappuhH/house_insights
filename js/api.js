@@ -101,7 +101,13 @@ async function withUploads(paths, fn) {
 // --- Projecten --------------------------------------------------------------
 
 export async function listProjects() {
-  return check(await sb.from("projects").select("*").order("created_at", { ascending: false }));
+  const [projects, comments] = await Promise.all([
+    sb.from("projects").select("*").order("created_at", { ascending: false }).then(check),
+    sb.from("comments").select("project_id, resolved_at").then(check),
+  ]);
+  const open = {};
+  for (const c of comments) if (!c.resolved_at) open[c.project_id] = (open[c.project_id] || 0) + 1;
+  return projects.map((p) => ({ ...p, open_comments: open[p.id] || 0 }));
 }
 
 export async function createProject({ name, description }) {
@@ -131,27 +137,37 @@ function bundlePaths(b) {
 }
 
 export async function loadProject(id) {
-  const [project, floors, details, markers, photos] = await Promise.all([
+  const [project, floors, details, markers, photos, comments] = await Promise.all([
     sb.from("projects").select("*").eq("id", id).maybeSingle().then(check),
     sb.from("floors").select("*").eq("project_id", id).then(check),
     sb.from("details").select("*").eq("project_id", id).then(check),
     sb.from("detail_markers").select("*").eq("project_id", id).then(check),
     sb.from("photos").select("*").eq("project_id", id).then(check),
+    sb.from("comments").select("*").eq("project_id", id).then(check),
   ]);
   if (!project) throw new Error("Project niet gevonden.");
-  const bundle = { project, floors, details, markers, photos };
+  const bundle = { project, floors, details, markers, photos, comments };
   bundle.urls = await signUrls(bundlePaths(bundle));
   return bundle;
 }
 
 export async function loadShared(token) {
   const { data, error } = await sb.functions.invoke("shared-project", { body: { token } });
-  if (error || !data || data.error) {
-    let msg = data?.error;
-    try { msg = msg || (await error?.context?.json?.())?.error; } catch { /* geen JSON */ }
-    throw new Error(msg || "Deze link bestaat niet (meer).");
+  if (!error && data && !data.error) return { comments: [], ...data };
+
+  let info = data;
+  try { info = info || (await error?.context?.json?.()); } catch { /* geen JSON */ }
+  const status = error?.context?.status;
+  if (status === 404 || /niet gevonden/i.test(info?.error || "")) {
+    throw new Error(info?.error || "Deze link bestaat niet (meer).");
   }
-  return data;
+  console.warn("Deellink-functie mislukt:", status, info || error);
+
+  // Terugval: gegevens rechtstreeks uit de database (zonder afbeeldingen).
+  const rpc = await sb.rpc("get_shared_project", { p_token: token });
+  if (rpc.error) throw new Error("De deellink kon niet worden geladen. Probeer het later opnieuw.");
+  if (!rpc.data) throw new Error("Link niet gevonden of ingetrokken");
+  return { comments: [], ...rpc.data, urls: {}, imagesUnavailable: true };
 }
 
 // --- Plattegronden ----------------------------------------------------------
@@ -236,4 +252,31 @@ export async function updatePhoto(id, fields) {
 export async function deletePhoto(photo) {
   check(await sb.from("photos").delete().eq("id", photo.id));
   await removeFiles([photo.image_path, photo.thumb_path]);
+}
+
+// --- Opmerkingen ------------------------------------------------------------
+
+/** Gast (met deeltoken) of eigenaar (zonder token) plaatst een opmerking op een plattegrond. */
+export async function addComment({ token, projectId, floorId, x, y, body, author }) {
+  if (token) {
+    return check(await sb.rpc("add_shared_comment", {
+      p_token: token, p_floor_id: floorId, p_x: x, p_y: y, p_body: body, p_author: author,
+    }));
+  }
+  return check(await sb.from("comments")
+    .insert({ project_id: projectId, floor_id: floorId, x, y, body, author_name: author || "Eigenaar", is_guest: false })
+    .select().single());
+}
+
+export async function setCommentResolved(id, resolved) {
+  return check(await sb.from("comments").update({ resolved_at: resolved ? new Date().toISOString() : null })
+    .eq("id", id).select().single());
+}
+
+export async function moveComment(id, x, y) {
+  return check(await sb.from("comments").update({ x, y }).eq("id", id).select().single());
+}
+
+export async function deleteComment(id) {
+  check(await sb.from("comments").delete().eq("id", id));
 }

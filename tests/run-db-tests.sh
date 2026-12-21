@@ -3,10 +3,11 @@
 # Gebruik: PGHOST=... PGPORT=... PGUSER=postgres tests/run-db-tests.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
-psql -qc "drop database if exists house_insights_test" -c "create database house_insights_test" >/dev/null 2>&1
+quiet() { "$@" 2>&1 | { grep -v -E 'NOTICE|^$' || true; }; }
+psql -q -v ON_ERROR_STOP=1 -c "drop database if exists house_insights_test" -c "create database house_insights_test" 2>&1 | { grep -v NOTICE || true; }
 export PGDATABASE=house_insights_test
-psql -q -v ON_ERROR_STOP=1 -f tests/supabase-stub.sql >/dev/null 2>&1
+quiet psql -q -v ON_ERROR_STOP=1 -f tests/supabase-stub.sql
 # Twee keer uitvoeren: het schema moet herhaalbaar zijn.
-psql -q -v ON_ERROR_STOP=1 -f supabase/schema.sql 2>/dev/null >/dev/null 2>&1
-psql -q -v ON_ERROR_STOP=1 -f supabase/schema.sql 2>/dev/null >/dev/null 2>&1
+quiet psql -q -v ON_ERROR_STOP=1 -f supabase/schema.sql
+quiet psql -q -v ON_ERROR_STOP=1 -f supabase/schema.sql
 psql -qtA -v ON_ERROR_STOP=1 -f tests/rls-test.sql 2>&1 | sed -E 's/^psql:[^ ]+ NOTICE:  //' | grep -v '^$'

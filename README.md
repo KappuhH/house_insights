@@ -7,6 +7,7 @@
 - Foto's uploaden met bouwfase (algemeen, sloopfase, ruwbouw, afbouw), soort (detail, overzicht, impressie), gekoppeld detail en een locatie op de plattegrond. Filteren op al deze kenmerken.
 - Beheer: alles achteraf wijzigen, verplaatsen (bolletjes slepen) of verwijderen.
 - Delen: per project een leeslink waarmee anderen zonder account kunnen meekijken. De link kun je intrekken of vervangen.
+- Opmerkingen: gasten met de deellink plaatsen opmerkingen op een plek in de plattegrond (met hun naam). De eigenaar ziet ze in de tab Opmerkingen en kan ze afhandelen, heropenen, verplaatsen of verwijderen. Per project uit te zetten in het venster Delen.
 
 De app is een statische website (GitHub Pages) met [Supabase](https://supabase.com) voor login, database en bestandsopslag. Alles is privé: de database en bestanden zijn beveiligd met Row Level Security, en de deellink loopt via een Edge Function.
 
@@ -23,12 +24,15 @@ Palet "Bos & Terracotta":
 | Bolletjes met cijfer (diepe terracotta) | `#b8552c` |
 | Achtergrond (kalk/leem) | `#f2efe8` |
 | Pen op donker | `#e98a5c` |
+| Opmerkingen (stro) | `#a8761a` |
 
 ## Eenmalig instellen
 
 ### 1. Supabase-project aanmaken
 1. Maak een gratis account op [supabase.com](https://supabase.com) en klik op **New project**. Kies regio **West EU (Ireland)** of **Central EU (Frankfurt)**.
-2. Ga naar **SQL Editor → New query**, plak de inhoud van [`supabase/schema.sql`](supabase/schema.sql) en klik op **Run**. Dit maakt de tabellen, de beveiliging en de privé bucket `project-files` aan.
+2. Ga naar **SQL Editor → New query**, plak de inhoud van [`supabase/schema.sql`](supabase/schema.sql) en klik op **Run**. Dit maakt de tabellen, de beveiliging, de functies voor deellinks en opmerkingen en de privé bucket `project-files` aan.
+
+   Na een update van de app: voer `schema.sql` gewoon opnieuw uit. Bestaande gegevens blijven staan.
 
 ### 2. Edge Function voor deellinks
 1. Ga naar **Edge Functions → Deploy a new function → Via Editor**.
@@ -36,6 +40,8 @@ Palet "Bos & Terracotta":
 3. Open de functie → **Details** en zet **Verify JWT with legacy secret** (of "Enforce JWT verification") **uit**. De functie controleert zelf het deeltoken.
 
 Met de Supabase CLI kan het ook: `supabase functions deploy shared-project --no-verify-jwt`.
+
+Is de code van de functie gewijzigd, open dan de functie → **Code**, plak de nieuwe inhoud en klik op **Deploy updates**.
 
 ### 3. Inloggen instellen
 1. **Authentication → URL Configuration**: zet **Site URL** op het adres van de app, bijv. `https://kappuhh.github.io/house_insights/`, en voeg dat adres ook toe bij **Redirect URLs**.

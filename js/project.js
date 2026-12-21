@@ -9,11 +9,18 @@ const ui = {
   placing: null,      // { kind: "detail"|"photo", id, label }
   highlight: null,    // id van een foto/detail om op te laten lichten
   showPhotos: true,
+  showComments: true,
+  showResolved: false,
+  commentFilter: "open", // open | resolved | all
   filter: { phase: "", kind: "", detail: "", floor: "" },
   projectId: null,
 };
 
 let ctx; // { root, bundle, readonly, tab, base, reload, go }
+
+// Lege plattegrond (4:3) als de afbeelding niet beschikbaar is, zodat bolletjes toch zichtbaar blijven.
+const PLACEHOLDER = "data:image/svg+xml," + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1200"><rect width="100%" height="100%" fill="#ece9e1"/></svg>');
 
 export function renderProject(c) {
   if (ui.projectId !== c.bundle.project.id) {
@@ -37,6 +44,10 @@ const detailsSorted = () => [...ctx.bundle.details].sort((a, b) => a.number - b.
 const floorById = (id) => ctx.bundle.floors.find((f) => f.id === id);
 const detailById = (id) => ctx.bundle.details.find((d) => d.id === id);
 const markersOf = (pred) => ctx.bundle.markers.filter(pred);
+const comments = () => ctx.bundle.comments || [];
+const openComments = () => comments().filter((c) => !c.resolved_at);
+const canComment = () => !ctx.readonly || Boolean(ctx.bundle.project.share_comments);
+const commentsSorted = (list = comments()) => [...list].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
 const photosSorted = (list = ctx.bundle.photos) => [...list].sort((a, b) =>
   String(b.taken_at || b.created_at).localeCompare(String(a.taken_at || a.created_at)));
 
@@ -62,6 +73,20 @@ function numBadge(n, extra = "") {
   return h("span", { class: "num " + extra }, String(n));
 }
 
+function svgIcon(d) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS(ns, "path");
+  p.setAttribute("d", d);
+  p.setAttribute("fill", "currentColor");
+  svg.append(p);
+  return svg;
+}
+const bubbleSvg = () => svgIcon("M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-8.6L6 22v-4H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm3 5.5v2h10v-2H7Zm0 4v2h7v-2H7Z");
+const checkSvg = () => svgIcon("M9.5 16.2 5.3 12l-1.4 1.4 5.6 5.6L20.1 8.4 18.7 7z");
+
 const cameraSvg = () => {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
@@ -79,13 +104,14 @@ const cameraSvg = () => {
 function draw() {
   const floors = floorsSorted();
   let tab = ctx.tab;
-  if (!tab || (tab !== "details" && tab !== "fotos" && !floorById(tab))) tab = floors[0]?.id || "details";
+  if (!tab || (!["details", "fotos", "opmerkingen"].includes(tab) && !floorById(tab))) tab = floors[0]?.id || "details";
   ctx.tab = tab;
   const root = clear(ctx.root);
   root.append(header(), tabsBar(floors, tab));
   if (ui.placing) root.append(placingBanner(tab));
   if (tab === "details") root.append(detailsView());
   else if (tab === "fotos") root.append(photosView());
+  else if (tab === "opmerkingen") root.append(commentsView());
   else root.append(floorView(floorById(tab)));
 }
 
@@ -96,7 +122,8 @@ function header() {
       ctx.readonly ? null : h("a", { href: "#/", class: "back" }, "← Projecten"),
       h("h1", {}, p.name),
       p.description ? h("p", { class: "sub" }, p.description) : null,
-      ctx.readonly ? h("p", { class: "sub" }, "Alleen-lezen weergave via een deellink.") : null),
+      ctx.readonly ? h("p", { class: "sub" }, "Alleen-lezen weergave via een deellink.") : null,
+      ctx.bundle.imagesUnavailable ? h("p", { class: "banner warn" }, "De tekeningen en foto's kunnen nu niet worden geladen. De gegevens hieronder zijn wel actueel.") : null),
     ctx.readonly ? null : h("div", { class: "head-actions" },
       h("label", { class: "switch", title: "Beheer: toevoegen, wijzigen en verwijderen" },
         h("input", {
@@ -118,6 +145,7 @@ function tabsBar(floors, tab) {
     floors.map((f) => item(f.id, f.name)),
     item("details", `Details (${ctx.bundle.details.length})`),
     item("fotos", `Foto's (${ctx.bundle.photos.length})`),
+    canComment() || comments().length ? item("opmerkingen", `Opmerkingen (${openComments().length})`) : null,
     isEdit() ? h("button", {
       class: "tab add", type: "button",
       onclick: () => forms.floorForm(ctx.bundle, null, async (row) => { await ctx.reload(); if (row) go(row.id); }),
@@ -140,8 +168,11 @@ function floorView(floor) {
     .map((m) => ({ m, d: detailById(m.detail_id) })).filter((x) => x.d)
     .sort((a, b) => a.d.number - b.d.number);
   const photos = ctx.bundle.photos.filter((p) => p.floor_id === floor.id && p.x != null);
+  const floorComments = comments().filter((c) => c.floor_id === floor.id);
+  const floorOpen = floorComments.filter((c) => !c.resolved_at);
+  const visibleComments = floorComments.filter((c) => !c.resolved_at || ui.showResolved);
 
-  const img = h("img", { src: url(floor.image_path), alt: "Plattegrond " + floor.name, draggable: "false" });
+  const img = h("img", { src: url(floor.image_path) || PLACEHOLDER, alt: "Plattegrond " + floor.name, draggable: "false" });
   const layer = h("div", { class: "markers" });
   const plan = h("div", { class: "plan" + (ui.placing ? " placing" : "") }, img, layer);
 
@@ -161,6 +192,19 @@ function floorView(floor) {
       bindMarker(el, layer, p, {
         open: () => openPhoto(p, photosSorted(photos)),
         move: (x, y) => run(async () => { await api.updatePhoto(p.id, { x, y }); await ctx.reload(); }),
+      });
+      layer.append(el);
+    }
+  }
+  if (ui.showComments) {
+    for (const c of visibleComments) {
+      const el = h("button", {
+        class: "marker comment" + (c.resolved_at ? " resolved" : "") + (ui.highlight === c.id ? " pulse" : ""), type: "button",
+        title: `${c.author_name}: ${c.body}`, "aria-label": `Opmerking van ${c.author_name}`,
+      }, c.resolved_at ? checkSvg() : bubbleSvg());
+      bindMarker(el, layer, c, {
+        open: () => openComment(c),
+        move: (x, y) => run(async () => { await api.moveComment(c.id, x, y); await ctx.reload(); }),
       });
       layer.append(el);
     }
@@ -193,6 +237,7 @@ function floorView(floor) {
         h("input", { type: "checkbox", checked: ui.showPhotos, onchange: (e) => { ui.showPhotos = e.target.checked; draw(); } }),
         ` Toon foto's op de plattegrond (${photos.length})`)
       : h("p", { class: "hint" }, "Nog geen foto's op deze plattegrond. Open een foto en kies \"Locatie aanwijzen\"."),
+    commentsAside(floor, floorOpen, floorComments),
     isEdit() ? h("p", { class: "hint" }, "Tip: sleep een bolletje om het te verplaatsen.") : null);
 
   return h("div", { class: "floor-layout" }, plan, aside);
@@ -288,6 +333,23 @@ function startPlacing(kind, id, text, floorId) {
 function place(floor, x, y) {
   const p = ui.placing;
   ui.placing = null;
+  if (p.kind === "comment") {
+    draw();
+    forms.commentForm({
+      guest: ctx.readonly, floorName: floor.name,
+      onSubmit: async ({ body, author }) => {
+        const row = await api.addComment({
+          token: ctx.readonly ? ctx.shareToken : null, projectId: ctx.bundle.project.id,
+          floorId: floor.id, x, y, body, author,
+        });
+        ui.highlight = row?.id;
+        ui.showComments = true;
+        await ctx.reload();
+        toast("Opmerking geplaatst", "ok");
+      },
+    });
+    return;
+  }
   run(async () => {
     if (p.kind === "detail") await api.setMarker(ctx.bundle.project.id, p.id, floor.id, x, y);
     else await api.updatePhoto(p.id, { floor_id: floor.id, x, y });
@@ -499,4 +561,102 @@ async function removeProject() {
   const ok = await confirmModal(`Project "${p.name}" met alle plattegronden, details en foto's definitief verwijderen? Dit kan niet ongedaan worden gemaakt.`, { confirmLabel: "Project verwijderen" });
   if (!ok) return;
   run(async () => { await api.deleteProject(ctx.bundle); location.hash = "#/"; }, "Project verwijderd");
+}
+
+// --- Opmerkingen ------------------------------------------------------------
+
+function commentsAside(floor, floorOpen, floorComments) {
+  const resolvedCount = floorComments.length - floorOpen.length;
+  return [
+    h("h3", {}, "Opmerkingen"),
+    floorOpen.length
+      ? h("ol", { class: "list" }, commentsSorted(floorOpen).map((c) => h("li", {},
+        h("button", { class: "list-item", type: "button", onclick: () => openComment(c) },
+          h("span", { class: "num comment-num" }, bubbleSvg()),
+          h("span", { class: "comment-line" }, h("strong", {}, c.author_name + ": "), c.body)))))
+      : h("p", { class: "hint" }, "Geen open opmerkingen op deze plattegrond."),
+    floorComments.length ? h("label", { class: "check" },
+      h("input", { type: "checkbox", checked: ui.showComments, onchange: (e) => { ui.showComments = e.target.checked; draw(); } }),
+      " Toon opmerkingen op de plattegrond") : null,
+    !ctx.readonly && resolvedCount ? h("label", { class: "check" },
+      h("input", { type: "checkbox", checked: ui.showResolved, onchange: (e) => { ui.showResolved = e.target.checked; draw(); } }),
+      ` Toon afgehandelde (${resolvedCount})`) : null,
+    canComment() ? h("button", {
+      class: "btn small comment-btn", type: "button",
+      onclick: () => startPlacing("comment", null, "je opmerking", floor.id),
+    }, bubbleSvg(), "Opmerking plaatsen") : null,
+  ];
+}
+
+function openComment(c) {
+  closeModals();
+  const f = floorById(c.floor_id);
+  const owner = !ctx.readonly;
+  const m = modal({
+    title: c.resolved_at ? "Opmerking (afgehandeld)" : "Opmerking",
+    content: [
+      h("p", { class: "comment-body" }, c.body),
+      h("dl", { class: "facts" },
+        h("dt", {}, "Van"), h("dd", {}, c.author_name + (c.is_guest ? " (gast)" : "")),
+        h("dt", {}, "Geplaatst"), h("dd", {}, formatDateTime(c.created_at)),
+        c.resolved_at ? [h("dt", {}, "Afgehandeld"), h("dd", {}, formatDateTime(c.resolved_at))] : null,
+        h("dt", {}, "Plek"),
+        h("dd", {}, f ? h("button", {
+          class: "link", type: "button",
+          onclick: () => { ui.highlight = c.id; ui.showComments = true; if (c.resolved_at) ui.showResolved = true; closeModals(); go(f.id); },
+        }, "Toon op " + f.name) : "—")),
+      owner ? h("div", { class: "form-actions spread" },
+        h("button", {
+          class: "btn danger-outline", type: "button",
+          onclick: async () => {
+            m.close();
+            if (await confirmModal("Deze opmerking definitief verwijderen?")) {
+              run(async () => { await api.deleteComment(c.id); await ctx.reload(); }, "Opmerking verwijderd");
+            }
+          },
+        }, "Verwijderen"),
+        h("button", {
+          class: "btn primary", type: "button",
+          onclick: () => { m.close(); run(async () => { await api.setCommentResolved(c.id, !c.resolved_at); await ctx.reload(); },
+            c.resolved_at ? "Opmerking heropend" : "Opmerking afgehandeld"); },
+        }, c.resolved_at ? "Heropenen" : "Afhandelen ✓")) : null,
+    ],
+  });
+}
+
+function formatDateTime(d) {
+  return d ? new Date(d).toLocaleString("nl-NL", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+}
+
+function commentsView() {
+  const all = comments();
+  const filter = ctx.readonly ? "open" : ui.commentFilter;
+  const list = commentsSorted(all.filter((c) => filter === "all" || (filter === "open" ? !c.resolved_at : c.resolved_at)));
+  const sel = select("status", [["open", `Open (${openComments().length})`], ["resolved", `Afgehandeld (${all.length - openComments().length})`], ["all", `Alle (${all.length})`]], filter);
+  sel.addEventListener("change", () => { ui.commentFilter = sel.value; draw(); });
+  const firstFloor = floorsSorted()[0];
+  return h("section", { class: "section" },
+    h("div", { class: "toolbar" },
+      h("h2", {}, "Opmerkingen"),
+      canComment() && firstFloor ? h("button", {
+        class: "btn primary", type: "button",
+        onclick: () => startPlacing("comment", null, "je opmerking", firstFloor.id),
+      }, "+ Opmerking plaatsen") : null),
+    !ctx.readonly ? h("div", { class: "filters" }, sel,
+      h("span", { class: "meta" }, ctx.bundle.project.share_comments
+        ? "Gasten met de deellink kunnen opmerkingen plaatsen."
+        : "Opmerkingen van gasten staan uit (zie Delen).")) : null,
+    ctx.readonly && ctx.bundle.project.share_comments
+      ? h("p", { class: "hint" }, "Kies \"Opmerking plaatsen\" en klik op de plek in de plattegrond waar je opmerking over gaat.") : null,
+    list.length
+      ? h("ol", { class: "comment-list" }, list.map((c) => {
+        const f = floorById(c.floor_id);
+        return h("li", {},
+          h("button", { class: "comment-card" + (c.resolved_at ? " resolved" : ""), type: "button", onclick: () => openComment(c) },
+            h("span", { class: "num comment-num" }, c.resolved_at ? checkSvg() : bubbleSvg()),
+            h("span", { class: "comment-main" },
+              h("span", { class: "comment-body" }, c.body),
+              h("span", { class: "meta" }, `${c.author_name}${c.is_guest ? " (gast)" : ""} · ${formatDateTime(c.created_at)}${f ? " · " + f.name : ""}${c.resolved_at ? " · afgehandeld" : ""}`))));
+      }))
+      : h("p", { class: "hint" }, filter === "resolved" ? "Nog geen afgehandelde opmerkingen." : "Geen open opmerkingen."));
 }
