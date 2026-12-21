@@ -101,8 +101,22 @@
     return objectUrls.get(path);
   };
 
+  function sharedData(token) {
+    const project = db.projects.find((p) => p.share_token && p.share_token === token);
+    if (!project) return null;
+    const strip = ({ project_id, ...r }) => r;
+    const of = (t) => db[t].filter((r) => r.project_id === project.id).map(strip);
+    return { project: { id: project.id, name: project.name, description: project.description },
+      floors: of("floors"), details: of("details"), markers: of("detail_markers"), photos: of("photos") };
+  }
+
   window.__SUPABASE_MOCK__ = {
     from: (t) => new Query(t),
+    async rpc(name, args) {
+      await delay();
+      if (name !== "get_shared_project") return { data: null, error: { message: "unknown rpc" } };
+      return { data: sharedData(args.p_token), error: null };
+    },
     auth: {
       getSession: () => delay({ data: { session }, error: null }),
       onAuthStateChange(cb) { listeners.add(cb); setTimeout(() => cb("INITIAL_SESSION", session), 0); return { data: { subscription: { unsubscribe: () => listeners.delete(cb) } } }; },
@@ -145,10 +159,12 @@
     functions: {
       async invoke(name, { body }) {
         await delay();
-        const project = db.projects.find((p) => p.share_token && p.share_token === body.token);
-        if (!project) return { data: null, error: { message: "404", context: { json: async () => ({ error: "Link niet gevonden of ingetrokken" }) } } };
-        const of = (t) => db[t].filter((r) => r.project_id === project.id).map((r) => ({ ...r }));
-        const out = { project: { id: project.id, name: project.name, description: project.description }, floors: of("floors"), details: of("details"), markers: of("detail_markers"), photos: of("photos"), urls: {} };
+        if (window.__MOCK_FUNCTION_FAILS__) {
+          return { data: null, error: { message: "Edge Function returned a non-2xx status code", context: { status: 500, json: async () => ({ error: "Serverfout", stage: "storage" }) } } };
+        }
+        const out = sharedData(body.token);
+        if (!out) return { data: null, error: { message: "404", context: { status: 404, json: async () => ({ error: "Link niet gevonden of ingetrokken" }) } } };
+        out.urls = {};
         for (const f of out.floors) out.urls[f.image_path] = signed(f.image_path);
         for (const d of out.details) for (const k of ["image_path", "pdf_path"]) if (d[k]) out.urls[d[k]] = signed(d[k]);
         for (const p of out.photos) for (const k of ["image_path", "thumb_path"]) if (p[k]) out.urls[p[k]] = signed(p[k]);

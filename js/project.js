@@ -15,6 +15,10 @@ const ui = {
 
 let ctx; // { root, bundle, readonly, tab, base, reload, go }
 
+// Lege plattegrond (4:3) als de afbeelding niet beschikbaar is, zodat bolletjes toch zichtbaar blijven.
+const PLACEHOLDER = "data:image/svg+xml," + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1200"><rect width="100%" height="100%" fill="#ece9e1"/></svg>');
+
 export function renderProject(c) {
   if (ui.projectId !== c.bundle.project.id) {
     ui.projectId = c.bundle.project.id;
@@ -96,7 +100,8 @@ function header() {
       ctx.readonly ? null : h("a", { href: "#/", class: "back" }, "← Projecten"),
       h("h1", {}, p.name),
       p.description ? h("p", { class: "sub" }, p.description) : null,
-      ctx.readonly ? h("p", { class: "sub" }, "Alleen-lezen weergave via een deellink.") : null),
+      ctx.readonly ? h("p", { class: "sub" }, "Alleen-lezen weergave via een deellink.") : null,
+      ctx.bundle.imagesUnavailable ? h("p", { class: "banner warn" }, "De tekeningen en foto's kunnen nu niet worden geladen. De gegevens hieronder zijn wel actueel.") : null),
     ctx.readonly ? null : h("div", { class: "head-actions" },
       h("label", { class: "switch", title: "Beheer: toevoegen, wijzigen en verwijderen" },
         h("input", {
@@ -141,7 +146,7 @@ function floorView(floor) {
     .sort((a, b) => a.d.number - b.d.number);
   const photos = ctx.bundle.photos.filter((p) => p.floor_id === floor.id && p.x != null);
 
-  const img = h("img", { src: url(floor.image_path), alt: "Plattegrond " + floor.name, draggable: "false" });
+  const img = h("img", { src: url(floor.image_path) || PLACEHOLDER, alt: "Plattegrond " + floor.name, draggable: "false" });
   const layer = h("div", { class: "markers" });
   const plan = h("div", { class: "plan" + (ui.placing ? " placing" : "") }, img, layer);
 

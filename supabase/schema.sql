@@ -194,3 +194,30 @@ create policy "project-files: eigenaar wijzigt" on storage.objects for update to
 drop policy if exists "project-files: eigenaar verwijdert" on storage.objects;
 create policy "project-files: eigenaar verwijdert" on storage.objects for delete to authenticated
   using (bucket_id = 'project-files' and public.owns_storage_path(name));
+
+-- ---------------------------------------------------------------------------
+-- Deellink: project ophalen op basis van het deeltoken (alleen lezen).
+-- Draait met de rechten van de eigenaar van de functie; geeft alleen iets terug
+-- als het token klopt. Wordt gebruikt door de Edge Function en door de app.
+-- ---------------------------------------------------------------------------
+
+create or replace function public.get_shared_project(p_token uuid)
+returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object(
+    'project', jsonb_build_object('id', p.id, 'name', p.name, 'description', p.description),
+    'floors', (select coalesce(jsonb_agg(to_jsonb(f) - 'project_id'), '[]'::jsonb)
+               from public.floors f where f.project_id = p.id),
+    'details', (select coalesce(jsonb_agg(to_jsonb(d) - 'project_id'), '[]'::jsonb)
+                from public.details d where d.project_id = p.id),
+    'markers', (select coalesce(jsonb_agg(to_jsonb(m) - 'project_id'), '[]'::jsonb)
+                from public.detail_markers m where m.project_id = p.id),
+    'photos', (select coalesce(jsonb_agg(to_jsonb(ph) - 'project_id'), '[]'::jsonb)
+               from public.photos ph where ph.project_id = p.id)
+  )
+  from public.projects p
+  where p_token is not null and p.share_token = p_token;
+$$;
+
+revoke all on function public.get_shared_project(uuid) from public;
+grant execute on function public.get_shared_project(uuid) to anon, authenticated, service_role;

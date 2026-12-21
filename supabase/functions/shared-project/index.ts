@@ -1,6 +1,13 @@
-// Edge Function "shared-project": geeft een project alleen-lezen terug op basis van een deeltoken.
-// Deploy met JWT-verificatie UIT (de functie controleert zelf het token):
+// Edge Function "shared-project": geeft een gedeeld project alleen-lezen terug, met tijdelijke
+// links naar de afbeeldingen en PDF's.
+//
+// Deploy met JWT-verificatie UIT (de functie controleert zelf het deeltoken):
 //   supabase functions deploy shared-project --no-verify-jwt
+//
+// 1. De projectgegevens komen uit de databasefunctie public.get_shared_project(token),
+//    die alleen iets teruggeeft als het token klopt.
+// 2. Met de geheime sleutel van het project (automatisch beschikbaar in Edge Functions)
+//    worden tijdelijke links naar de bestanden in de privé bucket gemaakt.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const BUCKET = "project-files";
@@ -20,6 +27,25 @@ function json(body: unknown, status = 200) {
   });
 }
 
+function fail(stage: string, err: unknown, status = 500) {
+  const detail = err instanceof Error ? err.message : (err as { message?: string })?.message ?? String(err);
+  console.error(`[shared-project] ${stage}:`, err);
+  return json({ error: "Serverfout", stage, detail }, status);
+}
+
+/** Geheime sleutel: nieuwe sb_secret_-sleutel als die er is, anders de service_role-sleutel. */
+function secretKey(): string {
+  const raw = Deno.env.get("SUPABASE_SECRET_KEYS");
+  if (raw) {
+    try {
+      const keys = JSON.parse(raw);
+      const key = keys.default ?? Object.values(keys)[0];
+      if (key) return String(key);
+    } catch { /* geen geldige JSON */ }
+  }
+  return Deno.env.get("SUPABASE_SECRET_KEY") ?? Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -32,50 +58,32 @@ Deno.serve(async (req) => {
   }
   if (!UUID.test(token)) return json({ error: "Link niet gevonden" }, 404);
 
-  const db = createClient(
-    Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
-    { auth: { persistSession: false } },
-  );
+  const url = Deno.env.get("SUPABASE_URL");
+  const key = secretKey();
+  if (!url || !key) return fail("config", "SUPABASE_URL of geheime sleutel ontbreekt");
 
-  const { data: project, error } = await db
-    .from("projects")
-    .select("id, name, description")
-    .eq("share_token", token)
-    .maybeSingle();
-  if (error) { console.error("projects:", error); return json({ error: "Serverfout", code: error.code }, 500); }
-  if (!project) return json({ error: "Link niet gevonden of ingetrokken" }, 404);
-
-  const [floors, details, markers, photos] = await Promise.all([
-    db.from("floors").select("id, name, sort_order, image_path, width, height").eq("project_id", project.id),
-    db.from("details").select("id, number, title, description, image_path, pdf_path").eq("project_id", project.id),
-    db.from("detail_markers").select("id, detail_id, floor_id, x, y").eq("project_id", project.id),
-    db.from("photos")
-      .select("id, image_path, thumb_path, caption, phase, kind, detail_id, floor_id, x, y, taken_at, created_at")
-      .eq("project_id", project.id),
-  ]);
-  for (const r of [floors, details, markers, photos]) {
-    if (r.error) { console.error(r.error); return json({ error: "Serverfout", code: r.error.code }, 500); }
+  let admin;
+  try {
+    admin = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  } catch (err) {
+    return fail("client", err);
   }
 
+  const { data, error } = await admin.rpc("get_shared_project", { p_token: token });
+  if (error) return fail("database", error);
+  if (!data) return json({ error: "Link niet gevonden of ingetrokken" }, 404);
+
   const paths = new Set<string>();
-  for (const f of floors.data!) paths.add(f.image_path);
-  for (const d of details.data!) { if (d.image_path) paths.add(d.image_path); if (d.pdf_path) paths.add(d.pdf_path); }
-  for (const p of photos.data!) { paths.add(p.image_path); if (p.thumb_path) paths.add(p.thumb_path); }
+  for (const f of data.floors ?? []) if (f.image_path) paths.add(f.image_path);
+  for (const d of data.details ?? []) { if (d.image_path) paths.add(d.image_path); if (d.pdf_path) paths.add(d.pdf_path); }
+  for (const p of data.photos ?? []) { if (p.image_path) paths.add(p.image_path); if (p.thumb_path) paths.add(p.thumb_path); }
 
   const urls: Record<string, string> = {};
   if (paths.size) {
-    const { data: signed, error: signError } = await db.storage.from(BUCKET).createSignedUrls([...paths], URL_TTL);
-    if (signError) { console.error("storage:", signError); return json({ error: "Serverfout", code: "storage" }, 500); }
+    const { data: signed, error: signError } = await admin.storage.from(BUCKET).createSignedUrls([...paths], URL_TTL);
+    if (signError) return fail("storage", signError);
     for (const s of signed ?? []) if (s.signedUrl && s.path) urls[s.path] = s.signedUrl;
   }
 
-  return json({
-    project,
-    floors: floors.data,
-    details: details.data,
-    markers: markers.data,
-    photos: photos.data,
-    urls,
-  });
+  return json({ ...data, urls });
 });

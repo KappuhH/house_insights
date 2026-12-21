@@ -88,3 +88,24 @@ delete from details;
 select 'Na verwijderen detail: foto detail_id ' || coalesce((select detail_id::text from photos), 'null');
 delete from projects where id = 'aaaaaaaa-0000-0000-0000-000000000001';
 select 'Na verwijderen project: foto''s ' || count(*) from photos;
+
+-- Deellink via get_shared_project
+reset role;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+insert into projects (id, name, share_token) values
+  ('aaaaaaaa-0000-0000-0000-000000000003', 'Gedeeld', 'bbbbbbbb-0000-4000-8000-000000000001');
+insert into floors (project_id, name, image_path) values ('aaaaaaaa-0000-0000-0000-000000000003', 'BG', 'aaaaaaaa-0000-0000-0000-000000000003/floors/x.png');
+reset role;
+select pg_temp.as_user(null);
+select 'Anoniem, juist token: ' || (get_shared_project('bbbbbbbb-0000-4000-8000-000000000001')->'project'->>'name')
+  || ', plattegronden ' || jsonb_array_length(get_shared_project('bbbbbbbb-0000-4000-8000-000000000001')->'floors')
+  || ', owner_id zichtbaar: ' || (get_shared_project('bbbbbbbb-0000-4000-8000-000000000001')::text like '%owner_id%')::text
+  || ', project_id zichtbaar: ' || (get_shared_project('bbbbbbbb-0000-4000-8000-000000000001')->'floors'->0 ? 'project_id')::text;
+select 'Anoniem, fout token: ' || coalesce(get_shared_project('bbbbbbbb-0000-4000-8000-000000000002')::text, 'null');
+select 'Anoniem, leeg token: ' || coalesce(get_shared_project(null)::text, 'null');
+reset role;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+update projects set share_token = null where id = 'aaaaaaaa-0000-0000-0000-000000000003';
+reset role;
+select pg_temp.as_user(null);
+select 'Na intrekken: ' || coalesce(get_shared_project('bbbbbbbb-0000-4000-8000-000000000001')::text, 'null');

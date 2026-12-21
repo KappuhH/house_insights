@@ -146,12 +146,21 @@ export async function loadProject(id) {
 
 export async function loadShared(token) {
   const { data, error } = await sb.functions.invoke("shared-project", { body: { token } });
-  if (error || !data || data.error) {
-    let msg = data?.error;
-    try { msg = msg || (await error?.context?.json?.())?.error; } catch { /* geen JSON */ }
-    throw new Error(msg || "Deze link bestaat niet (meer).");
+  if (!error && data && !data.error) return data;
+
+  let info = data;
+  try { info = info || (await error?.context?.json?.()); } catch { /* geen JSON */ }
+  const status = error?.context?.status;
+  if (status === 404 || /niet gevonden/i.test(info?.error || "")) {
+    throw new Error(info?.error || "Deze link bestaat niet (meer).");
   }
-  return data;
+  console.warn("Deellink-functie mislukt:", status, info || error);
+
+  // Terugval: gegevens rechtstreeks uit de database (zonder afbeeldingen).
+  const rpc = await sb.rpc("get_shared_project", { p_token: token });
+  if (rpc.error) throw new Error("De deellink kon niet worden geladen. Probeer het later opnieuw.");
+  if (!rpc.data) throw new Error("Link niet gevonden of ingetrokken");
+  return { ...rpc.data, urls: {}, imagesUnavailable: true };
 }
 
 // --- Plattegronden ----------------------------------------------------------

@@ -260,6 +260,16 @@ try {
   assert(await page.getByRole("button", { name: "+ Foto's uploaden" }).count() === 0, "geen upload in deellink");
   ok("deellink werkt alleen-lezen zonder in te loggen");
 
+  // Terugval als de functie faalt: gegevens zichtbaar, met melding
+  await page.evaluate(() => { window.__MOCK_FUNCTION_FAILS__ = true; });
+  await page.goto(BASE + "#/");
+  await page.goto(link);
+  await page.getByText("De tekeningen en foto's kunnen nu niet worden geladen.").waitFor();
+  assert(await page.locator(".marker.detail").count() >= 1, "bolletjes ook zonder afbeeldingen");
+  await shot("08b-deellink-terugval");
+  await page.evaluate(() => { window.__MOCK_FUNCTION_FAILS__ = false; });
+  ok("deellink valt terug op gegevens zonder afbeeldingen als de functie faalt");
+
   // Terug als eigenaar; link intrekken
   await page.goto(BASE + "#/");
   await page.fill("input[name=email]", "test@example.com");
@@ -316,6 +326,6 @@ try {
   errors.push(err.message);
 }
 await browser.close();
-const real = errors.filter((e) => !/favicon|Link niet gevonden of ingetrokken/.test(e)); // laatste is verwacht (ingetrokken link)
+const real = errors.filter((e) => !/favicon|Link niet gevonden of ingetrokken|status of 500|Deellink-functie mislukt/.test(e)); // laatste is verwacht (ingetrokken link)
 if (real.length) { console.error("\nFouten:\n" + real.join("\n")); process.exit(1); }
 console.log("\nAlle stappen geslaagd.");

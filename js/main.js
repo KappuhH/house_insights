@@ -21,7 +21,7 @@ async function route() {
     renderUser(null);
     return projectRoute(seq, { key: "share:" + b, load: () => api.loadShared(b), readonly: true, base: `#/share/${encodeURIComponent(b)}`, tab: c });
   }
-  if (!state.session) { renderUser(null); return authView(); }
+  if (!state.session) { renderUser(null); state.bundle = null; state.bundleKey = null; return authView(); }
   renderUser(state.session.user);
   if (a === "p" && b) {
     return projectRoute(seq, { key: "p:" + b, load: () => api.loadProject(b), readonly: false, base: `#/p/${encodeURIComponent(b)}`, tab: c });

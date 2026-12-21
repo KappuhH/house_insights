@@ -99,6 +99,7 @@ h3 { font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; color: 
   position: relative; background: #fff; border: 1px solid var(--line); border-top: none;
   border-radius: 0 0 var(--radius) var(--radius); align-self: start; overflow: hidden;
 }
+.banner.warn { margin-top: 10px; background: #fbeee6; }
 .banner + .floor-layout .plan { border-top: 1px solid var(--line); margin-top: 12px; border-radius: var(--radius); }
 .plan img { display: block; width: 100%; height: auto; user-select: none; -webkit-user-drag: none; }
 .plan.placing img { cursor: crosshair; }
