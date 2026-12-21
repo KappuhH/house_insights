@@ -1,4 +1,4 @@
--- House Insights: databaseschema voor Supabase.
+-- BuildStory: databaseschema voor Supabase.
 -- Uitvoeren in Supabase: SQL Editor -> New query -> plak dit bestand -> Run.
 -- Het script kan opnieuw worden uitgevoerd; bestaande tabellen en gegevens blijven staan.
 

@@ -74,7 +74,7 @@ async function projectRoute(seq, { key, load, readonly, base, tab }) {
       },
     });
     show(tab);
-    document.title = state.bundle.project.name + " – House Insights";
+    document.title = state.bundle.project.name + " – BuildStory";
   } catch (err) {
     console.error(err);
     if (seq === state.seq) errorView(err, !readonly);
@@ -84,7 +84,7 @@ async function projectRoute(seq, { key, load, readonly, base, tab }) {
 // --- Projectenoverzicht -----------------------------------------------------
 
 async function projectsView(seq) {
-  document.title = "Projecten – House Insights";
+  document.title = "Projecten – BuildStory";
   loading();
   let projects;
   try {
@@ -113,7 +113,7 @@ async function projectsView(seq) {
 // --- Inloggen ---------------------------------------------------------------
 
 function authView(mode = "login") {
-  document.title = "Inloggen – House Insights";
+  document.title = "Inloggen – BuildStory";
   const titles = { login: "Inloggen", signup: "Account aanmaken", reset: "Wachtwoord vergeten" };
   const msg = h("p", { class: "form-error", role: "alert", hidden: true });
   const info = h("p", { class: "form-info", hidden: true });
@@ -152,8 +152,8 @@ function authView(mode = "login") {
   const link = (text, m) => h("button", { class: "link", type: "button", onclick: () => authView(m) }, text);
   clear(app).append(h("div", { class: "auth" },
     h("div", { class: "auth-card" },
-      h("h1", {}, "House Insights"),
-      h("p", { class: "sub" }, "Plattegronden, principedetails en bouwfoto's per project."),
+      h("h1", {}, "BuildStory"),
+      h("p", { class: "sub" }, "Het verhaal van je verbouwing: plattegronden, principedetails en bouwfoto's op één plek."),
       h("h2", {}, titles[mode]),
       form,
       h("p", { class: "auth-links" },

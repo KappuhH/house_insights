@@ -1,6 +1,6 @@
-# House Insights
+# BuildStory
 
-Web-app om per project plattegronden, principedetails en bouwfoto's bij te houden.
+**BuildStory** vertelt het verhaal van je verbouwing: per project plattegronden, principedetails en bouwfoto's op één plek.
 
 - Inloggen met e-mail en wachtwoord; elke gebruiker heeft zijn eigen projecten.
 - Per project: plattegronden uploaden (PDF of afbeelding, met paginakeuze en bijsnijden), principedetails toevoegen (PDF of afbeelding) en als genummerd bolletje op één of meer plattegronden plaatsen.
