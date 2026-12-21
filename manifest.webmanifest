@@ -1,0 +1,16 @@
+{
+  "name": "BuildStory",
+  "short_name": "BuildStory",
+  "description": "Het verhaal van je verbouwing: plattegronden, principedetails en bouwfoto's op één plek.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f2efe8",
+  "theme_color": "#1f3a2b",
+  "lang": "nl",
+  "icons": [
+    { "src": "assets/brand/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "assets/brand/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "assets/brand/favicon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
