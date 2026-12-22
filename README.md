@@ -4,7 +4,7 @@
 
 - Inloggen met e-mail en wachtwoord; elke gebruiker heeft zijn eigen projecten.
 - Per project: plattegronden uploaden (PDF of afbeelding, met paginakeuze en bijsnijden), principedetails toevoegen (PDF of afbeelding) en als genummerd bolletje op één of meer plattegronden plaatsen.
-- Foto's uploaden met bouwfase (algemeen, sloopfase, ruwbouw, afbouw), soort (detail, overzicht, impressie), gekoppeld detail en een locatie op de plattegrond. Filteren op al deze kenmerken.
+- Foto's uploaden met bouwfase (algemeen, sloopfase, ruwbouw, afbouw), gekoppeld detail, laag, ruimte en een locatie op de plattegrond. Filteren op al deze kenmerken. In Beheer kun je in de tab Foto's met Selecteren meerdere foto's tegelijk aan een laag toewijzen; in de fotoviewer wijzig je de laag van één foto direct.
 - Beheer: alles achteraf wijzigen, verplaatsen (bolletjes slepen) of verwijderen.
 - Delen: per project een leeslink waarmee anderen zonder account kunnen meekijken. De link kun je intrekken of vervangen.
 - Ruimtes: de eigenaar tekent ruimtes op een plattegrond (Beheer → Ruimtes → + Ruimte tekenen: klik de hoeken aan en sluit via het eerste punt, een dubbelklik of Klaar). Foto's en details krijgen automatisch de ruimte waarin hun bolletje staat; een foto zonder locatie kun je zelf aan een ruimte koppelen. In de tabs Details en Foto's filter je op ruimte, en een klik op een ruimte toont alle details en foto's daarin.
