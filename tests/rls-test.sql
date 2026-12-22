@@ -191,3 +191,70 @@ update projects set share_token = 'bbbbbbbb-0000-4000-8000-000000000004' where i
 reset role;
 select pg_temp.as_user(null);
 select 'Gast ziet schaal: ' || (get_shared_project('bbbbbbbb-0000-4000-8000-000000000004')->'floors'->0->>'scale_m') || ' m';
+
+-- Ruimtes en lagen
+reset role;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+insert into projects (id, name) values ('aaaaaaaa-0000-0000-0000-000000000005', 'Huis R');
+insert into floors (id, project_id, name, image_path) values
+  ('ffffffff-0000-0000-0000-000000000051', 'aaaaaaaa-0000-0000-0000-000000000005', 'BG', 'x.png'),
+  ('ffffffff-0000-0000-0000-000000000052', 'aaaaaaaa-0000-0000-0000-000000000005', '1e', 'y.png');
+insert into rooms (id, project_id, floor_id, name, points) values
+  ('eeeeeeee-0000-0000-0000-000000000051', 'aaaaaaaa-0000-0000-0000-000000000005', 'ffffffff-0000-0000-0000-000000000051', 'Keuken',
+   '[{"x":10,"y":10},{"x":50,"y":10},{"x":50,"y":50}]');
+insert into layers (id, project_id, floor_id, name, color) values
+  ('dddddddd-0000-0000-0000-000000000051', 'aaaaaaaa-0000-0000-0000-000000000005', 'ffffffff-0000-0000-0000-000000000051', 'Ideeën', '#a8761a');
+insert into details (id, project_id, number, title) values ('cccccccc-0000-0000-0000-000000000051', 'aaaaaaaa-0000-0000-0000-000000000005', 1, 'D');
+insert into detail_markers (project_id, detail_id, floor_id, x, y, layer_id) values
+  ('aaaaaaaa-0000-0000-0000-000000000005', 'cccccccc-0000-0000-0000-000000000051', 'ffffffff-0000-0000-0000-000000000051', 20, 20, 'dddddddd-0000-0000-0000-000000000051');
+insert into photos (id, project_id, image_path, floor_id, room_id, layer_id) values
+  ('99999999-0000-0000-0000-000000000051', 'aaaaaaaa-0000-0000-0000-000000000005', 'p.jpg', 'ffffffff-0000-0000-0000-000000000051',
+   'eeeeeeee-0000-0000-0000-000000000051', 'dddddddd-0000-0000-0000-000000000051');
+select 'Foto in ruimte en laag: ' || (select count(*) from photos where room_id is not null and layer_id is not null);
+do $$ begin
+  begin
+    insert into detail_markers (project_id, detail_id, floor_id, x, y, layer_id) values
+      ('aaaaaaaa-0000-0000-0000-000000000005', 'cccccccc-0000-0000-0000-000000000051', 'ffffffff-0000-0000-0000-000000000052', 20, 20, 'dddddddd-0000-0000-0000-000000000051');
+    raise exception 'FOUT: laag van andere plattegrond geaccepteerd';
+  exception when foreign_key_violation then raise notice 'OK: laag moet op dezelfde plattegrond liggen';
+  end;
+  begin
+    insert into rooms (project_id, floor_id, name, points) values
+      ('aaaaaaaa-0000-0000-0000-000000000005', 'ffffffff-0000-0000-0000-000000000051', 'X', '[{"x":1,"y":1}]');
+    raise exception 'FOUT: ruimte met 1 punt geaccepteerd';
+  exception when check_violation then raise notice 'OK: ruimte heeft minstens 3 punten nodig';
+  end;
+end $$;
+-- Foto naar andere plattegrond: ruimte en laag vervallen.
+update photos set floor_id = 'ffffffff-0000-0000-0000-000000000052' where id = '99999999-0000-0000-0000-000000000051';
+select 'Na verplaatsen: ruimte ' || coalesce((select room_id::text from photos where id = '99999999-0000-0000-0000-000000000051'), 'null')
+  || ', laag ' || coalesce((select layer_id::text from photos where id = '99999999-0000-0000-0000-000000000051'), 'null');
+update photos set floor_id = 'ffffffff-0000-0000-0000-000000000051', room_id = 'eeeeeeee-0000-0000-0000-000000000051',
+  layer_id = 'dddddddd-0000-0000-0000-000000000051' where id = '99999999-0000-0000-0000-000000000051';
+-- B ziet niets
+reset role;
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select 'B ziet ruimtes: ' || (select count(*) from rooms) || ', lagen: ' || (select count(*) from layers);
+-- Gast ziet ruimtes en lagen
+reset role;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+update projects set share_token = 'bbbbbbbb-0000-4000-8000-000000000005' where id = 'aaaaaaaa-0000-0000-0000-000000000005';
+reset role;
+select pg_temp.as_user(null);
+select 'Gast ziet ruimtes: ' || jsonb_array_length(get_shared_project('bbbbbbbb-0000-4000-8000-000000000005')->'rooms')
+  || ', lagen: ' || jsonb_array_length(get_shared_project('bbbbbbbb-0000-4000-8000-000000000005')->'layers');
+do $$ begin
+  perform 1 from rooms;
+  raise exception 'FOUT: anoniem leest ruimtes';
+exception when insufficient_privilege then raise notice 'OK: anoniem kan ruimtes niet lezen';
+end $$;
+-- Laag verwijderen: items blijven, zonder laag. Plattegrond verwijderen: ruimtes en lagen weg.
+reset role;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+delete from layers where id = 'dddddddd-0000-0000-0000-000000000051';
+select 'Na verwijderen laag: markers ' || (select count(*) from detail_markers where floor_id = 'ffffffff-0000-0000-0000-000000000051')
+  || ', foto laag ' || coalesce((select layer_id::text from photos where id = '99999999-0000-0000-0000-000000000051'), 'null');
+delete from floors where id = 'ffffffff-0000-0000-0000-000000000051';
+select 'Na verwijderen plattegrond: ruimtes ' || (select count(*) from rooms where project_id = 'aaaaaaaa-0000-0000-0000-000000000005')
+  || ', foto ruimte ' || coalesce((select room_id::text from photos where id = '99999999-0000-0000-0000-000000000051'), 'null')
+  || ', foto plattegrond ' || coalesce((select floor_id::text from photos where id = '99999999-0000-0000-0000-000000000051'), 'null');

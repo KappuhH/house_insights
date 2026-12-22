@@ -3,6 +3,7 @@ import { h, clear, modal, confirmModal, toast, select, formatDate } from "./dom.
 import * as api from "./api.js";
 import * as forms from "./forms.js";
 import * as measure from "./measure.js";
+import * as rooms from "./rooms.js";
 import { PHASES, KINDS, label } from "./constants.js";
 
 const ui = {
@@ -13,9 +14,14 @@ const ui = {
   showComments: true,
   showResolved: false,
   commentFilter: "open", // open | resolved | all
-  filter: { phase: "", kind: "", detail: "", floor: "" },
+  showRooms: true,
+  hiddenLayers: new Set(), // laag-id's (of "none:<plattegrond-id>") die verborgen zijn op de plattegrond
+  activeLayer: {},         // plattegrond-id -> laag-id voor nieuwe plaatsingen
+  filter: { phase: "", kind: "", detail: "", floor: "", room: "", layer: "" },
+  detailFilter: { room: "", layer: "" },
   projectId: null,
 };
+const emptyFilter = () => ({ phase: "", kind: "", detail: "", floor: "", room: "", layer: "" });
 
 let ctx; // { root, bundle, readonly, tab, base, reload, go }
 
@@ -28,7 +34,11 @@ export function renderProject(c) {
     ui.projectId = c.bundle.project.id;
     ui.placing = null;
     ui.highlight = null;
-    ui.filter = { phase: "", kind: "", detail: "", floor: "" };
+    ui.filter = emptyFilter();
+    ui.detailFilter = { room: "", layer: "" };
+    ui.hiddenLayers = new Set();
+    ui.activeLayer = {};
+    rooms.stopDraw();
   }
   if (c.readonly) ui.beheer = false;
   ctx = c;
@@ -49,6 +59,21 @@ const comments = () => ctx.bundle.comments || [];
 const openComments = () => comments().filter((c) => !c.resolved_at);
 const canComment = () => !ctx.readonly || Boolean(ctx.bundle.project.share_comments);
 const commentsSorted = (list = comments()) => [...list].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+const allRooms = () => ctx.bundle.rooms || [];
+const allLayers = () => ctx.bundle.layers || [];
+const roomById = (id) => allRooms().find((r) => r.id === id);
+const layerById = (id) => allLayers().find((l) => l.id === id);
+const byName = (a, b) => a.name.localeCompare(b.name, "nl");
+const roomsOf = (floorId) => allRooms().filter((r) => r.floor_id === floorId).sort(byName);
+const layersOf = (floorId) => allLayers().filter((l) => l.floor_id === floorId)
+  .sort((a, b) => a.sort_order - b.sort_order || byName(a, b));
+const layerKey = (name) => name.trim().toLocaleLowerCase("nl");
+const layerVisible = (floorId, layerId) => !ui.hiddenLayers.has(layerId || "none:" + floorId);
+/** Ruimte van een foto: zelf gekozen, anders volgens de locatie op de plattegrond. */
+const photoRoom = (p) => (p.room_id && roomById(p.room_id)) || (p.x != null ? rooms.roomAt(allRooms(), p.floor_id, p.x, p.y) : null);
+const autoRoom = (p) => (p.x != null ? rooms.roomAt(allRooms(), p.floor_id, p.x, p.y) : null);
+const markerRoom = (m) => rooms.roomAt(allRooms(), m.floor_id, m.x, m.y);
+const layerStyle = (id) => { const l = id && layerById(id); return l ? `--layer:${l.color}` : null; };
 const photosSorted = (list = ctx.bundle.photos) => [...list].sort((a, b) =>
   String(b.taken_at || b.created_at).localeCompare(String(a.taken_at || a.created_at)));
 
@@ -165,17 +190,32 @@ function placingBanner(tab) {
 // --- Plattegrond ------------------------------------------------------------
 
 function floorView(floor) {
-  const markers = markersOf((m) => m.floor_id === floor.id)
+  const allMarkers = markersOf((m) => m.floor_id === floor.id)
     .map((m) => ({ m, d: detailById(m.detail_id) })).filter((x) => x.d)
     .sort((a, b) => a.d.number - b.d.number);
-  const photos = ctx.bundle.photos.filter((p) => p.floor_id === floor.id && p.x != null);
+  const allPhotos = ctx.bundle.photos.filter((p) => p.floor_id === floor.id && p.x != null);
+  const markers = allMarkers.filter(({ m }) => layerVisible(floor.id, m.layer_id));
+  const photos = allPhotos.filter((p) => layerVisible(floor.id, p.layer_id));
+  const floorRooms = roomsOf(floor.id);
+  const floorLayers = layersOf(floor.id);
   const floorComments = comments().filter((c) => c.floor_id === floor.id);
   const floorOpen = floorComments.filter((c) => !c.resolved_at);
   const visibleComments = floorComments.filter((c) => !c.resolved_at || ui.showResolved);
 
   const img = h("img", { src: url(floor.image_path) || PLACEHOLDER, alt: "Plattegrond " + floor.name, draggable: "false" });
   const layer = h("div", { class: "markers" });
-  const plan = h("div", { class: "plan" + (ui.placing ? " placing" : "") }, img, layer);
+  const plan = h("div", { class: "plan" + (ui.placing ? " placing" : "") }, img,
+    ui.showRooms && floorRooms.length ? rooms.roomsSvg(floorRooms, ui.highlight) : null, layer);
+
+  if (ui.showRooms) {
+    for (const r of floorRooms) {
+      const c = rooms.labelPoint(r.points);
+      layer.append(h("button", {
+        class: "room-label" + (ui.highlight === r.id ? " pulse" : ""), type: "button",
+        style: { left: c.x + "%", top: c.y + "%" }, title: "Ruimte " + r.name, onclick: () => openRoom(r),
+      }, r.name));
+    }
+  }
 
   if (ui.placing) {
     img.addEventListener("click", (e) => {
@@ -187,7 +227,8 @@ function floorView(floor) {
   if (ui.showPhotos) {
     for (const p of photos) {
       const el = h("button", {
-        class: "marker photo" + (ui.highlight === p.id ? " pulse" : ""), type: "button",
+        class: "marker photo" + (p.layer_id ? " in-layer" : "") + (ui.highlight === p.id ? " pulse" : ""), type: "button",
+        style: layerStyle(p.layer_id),
         title: p.caption || `Foto (${label(PHASES, p.phase)})`, "aria-label": "Foto: " + (p.caption || label(PHASES, p.phase)),
       }, cameraSvg());
       bindMarker(el, layer, p, {
@@ -212,7 +253,8 @@ function floorView(floor) {
   }
   for (const { m, d } of markers) {
     const el = h("button", {
-      class: "marker detail" + (ui.highlight === d.id ? " pulse" : ""), type: "button", title: d.title,
+      class: "marker detail" + (m.layer_id ? " in-layer" : "") + (ui.highlight === d.id ? " pulse" : ""), type: "button",
+      style: layerStyle(m.layer_id), title: d.title + (m.layer_id && layerById(m.layer_id) ? ` (laag: ${layerById(m.layer_id).name})` : ""),
       "aria-label": `Detail ${d.number}: ${d.title}`,
     }, String(d.number));
     bindMarker(el, layer, m, {
@@ -228,13 +270,16 @@ function floorView(floor) {
     canCalibrate: isEdit(),
     showReference: isEdit(),
     ownerHint: ctx.readonly ? null : "Zet Beheer aan om een referentieafstand in te stellen; daarna kan iedereen meten.",
-    onStart: () => { if (ui.placing) { ui.placing = null; draw(); } },
+    onStart: () => { rooms.stopDraw(); if (ui.placing) { ui.placing = null; draw(); } },
     onSaveScale: async (fields) => { await api.updateFloor(floor, fields); await ctx.reload(); },
   });
+
+  const drawing = rooms.mountDraw({ plan, img, floor });
 
   const aside = h("aside", { class: "side" },
     h("h2", {}, floor.name),
     isEdit() ? floorAdmin(floor) : null,
+    layersAside(floor, floorLayers, allMarkers, allPhotos),
     h("h3", {}, "Details op deze plattegrond"),
     markers.length
       ? h("ol", { class: "list" }, markers.map(({ d }) => h("li", {},
@@ -242,16 +287,17 @@ function floorView(floor) {
       : h("p", { class: "hint" }, "Nog geen details geplaatst."),
     isEdit() ? placeDetailControl(floor, markers) : null,
     h("h3", {}, "Foto's"),
-    photos.length
+    allPhotos.length
       ? h("label", { class: "check" },
         h("input", { type: "checkbox", checked: ui.showPhotos, onchange: (e) => { ui.showPhotos = e.target.checked; draw(); } }),
         ` Toon foto's op de plattegrond (${photos.length})`)
       : h("p", { class: "hint" }, "Nog geen foto's op deze plattegrond. Open een foto en kies \"Locatie aanwijzen\"."),
+    roomsAside(floor, floorRooms),
     tools.aside,
     commentsAside(floor, floorOpen, floorComments),
     isEdit() ? h("p", { class: "hint" }, "Tip: sleep een bolletje om het te verplaatsen.") : null);
 
-  return h("div", { class: "floor-layout" }, h("div", { class: "plan-col" }, tools.banner, plan), aside);
+  return h("div", { class: "floor-layout" }, h("div", { class: "plan-col" }, tools.banner, drawing.banner, plan), aside);
 }
 
 const pct = (f) => Math.round(Math.min(1, Math.max(0, f)) * 1000) / 10;
@@ -336,6 +382,7 @@ function placeDetailControl(floor, markers) {
 function startPlacing(kind, id, text, floorId) {
   closeModals();
   measure.stop();
+  rooms.stopDraw();
   ui.placing = { kind, id, label: text };
   const target = floorId || (floorById(ctx.tab) ? ctx.tab : floorsSorted()[0]?.id);
   if (!target) { ui.placing = null; toast("Voeg eerst een plattegrond toe.", "error"); return; }
@@ -362,18 +409,228 @@ function place(floor, x, y) {
     });
     return;
   }
+  const active = layerById(ui.activeLayer[floor.id])?.floor_id === floor.id ? ui.activeLayer[floor.id] : null;
   run(async () => {
-    if (p.kind === "detail") await api.setMarker(ctx.bundle.project.id, p.id, floor.id, x, y);
-    else await api.updatePhoto(p.id, { floor_id: floor.id, x, y });
-    ui.highlight = p.kind === "detail" ? p.id : p.id;
+    if (p.kind === "detail") {
+      const exists = ctx.bundle.markers.some((m) => m.detail_id === p.id && m.floor_id === floor.id);
+      await api.setMarker(ctx.bundle.project.id, p.id, floor.id, x, y, exists || !active ? {} : { layer_id: active });
+    } else {
+      const photo = ctx.bundle.photos.find((x) => x.id === p.id);
+      const sameFloor = photo?.floor_id === floor.id;
+      // De locatie bepaalt voortaan de ruimte; een laag blijft staan op dezelfde plattegrond.
+      const fields = { floor_id: floor.id, x, y, room_id: null };
+      if (!(sameFloor && photo.layer_id)) fields.layer_id = active;
+      await api.updatePhoto(p.id, fields);
+    }
+    ui.highlight = p.id;
     await ctx.reload();
   }, "Geplaatst op " + floor.name);
 }
 
+// --- Lagen ------------------------------------------------------------------
+
+function layersAside(floor, floorLayers, allMarkers, allPhotos) {
+  if (!floorLayers.length && !isEdit()) return null;
+  const count = (id) => allMarkers.filter(({ m }) => (m.layer_id || null) === id).length
+    + allPhotos.filter((p) => (p.layer_id || null) === id).length;
+  const toggle = (key) => h("input", {
+    type: "checkbox", checked: !ui.hiddenLayers.has(key),
+    onchange: (e) => { if (e.target.checked) ui.hiddenLayers.delete(key); else ui.hiddenLayers.add(key); draw(); },
+  });
+  const row = (key, name, color, n, layer) => h("li", { class: "layer-row" },
+    h("label", { class: "check" }, toggle(key),
+      h("span", { class: "swatch-dot" + (color ? "" : " none"), style: color ? "background:" + color : null }),
+      h("span", {}, name), h("span", { class: "meta" }, String(n))),
+    layer && isEdit() ? h("button", {
+      class: "icon-btn", type: "button", title: "Laag bewerken", "aria-label": "Laag " + name + " bewerken",
+      onclick: () => layerEdit(floor, layer),
+    }, "✎") : null);
+
+  const box = h("div", { class: "layers-aside" }, h("h3", {}, "Lagen"));
+  if (floorLayers.length) {
+    box.append(h("ul", { class: "layer-list" },
+      floorLayers.map((l) => row(l.id, l.name, l.color, count(l.id), l)),
+      row("none:" + floor.id, "Zonder laag", null, count(null))));
+    if (floorLayers.length > 1) {
+      box.append(h("div", { class: "row-wrap small-links" },
+        h("button", { class: "link", type: "button", onclick: () => { for (const l of floorLayers) ui.hiddenLayers.delete(l.id); ui.hiddenLayers.delete("none:" + floor.id); draw(); } }, "Alles tonen"),
+        h("button", { class: "link", type: "button", onclick: () => { for (const l of floorLayers) ui.hiddenLayers.add(l.id); ui.hiddenLayers.add("none:" + floor.id); draw(); } }, "Alles verbergen")));
+    }
+  } else {
+    box.append(h("p", { class: "hint" }, "Groepeer bolletjes en foto's in lagen, zoals Technische details of Ideeën, en zet ze aan of uit."));
+  }
+  if (isEdit()) {
+    if (floorLayers.length) {
+      const sel = select("active_layer", [["", "Geen laag"], ...floorLayers.map((l) => [l.id, l.name])], ui.activeLayer[floor.id] || "");
+      sel.addEventListener("change", () => { ui.activeLayer[floor.id] = sel.value || null; });
+      box.append(h("label", { class: "field inline" }, h("span", {}, "Nieuw geplaatst in"), sel));
+    }
+    box.append(h("button", {
+      class: "btn small", type: "button",
+      onclick: () => forms.layerForm(ctx.bundle, floor, null, async (row) => {
+        await ctx.reload();
+        if (row) toast(`Laag "${row.name}" toegevoegd`, "ok");
+      }),
+    }, "+ Laag"));
+  }
+  return box;
+}
+
+function layerEdit(floor, layer) {
+  const m = modal({
+    title: "Laag " + layer.name,
+    content: [
+      h("p", {}, "Wijzig de naam of kleur, of verwijder de laag. Bij verwijderen blijven bolletjes en foto's bestaan, zonder laag."),
+      h("div", { class: "form-actions spread" },
+        h("button", {
+          class: "btn danger-outline", type: "button",
+          onclick: async () => {
+            m.close();
+            if (await confirmModal(`Laag "${layer.name}" van ${floor.name} verwijderen? Bolletjes en foto's in deze laag blijven bestaan, zonder laag.`)) {
+              run(async () => { await api.deleteLayer(layer.id); await ctx.reload(); }, "Laag verwijderd");
+            }
+          },
+        }, "Verwijderen"),
+        h("button", {
+          class: "btn primary", type: "button",
+          onclick: () => { m.close(); forms.layerForm(ctx.bundle, floor, layer, ctx.reload); },
+        }, "Naam of kleur wijzigen")),
+    ],
+  });
+}
+
+function layerSelect(floorId, current, onChange) {
+  const sel = select("layer", [["", "Geen laag"], ...layersOf(floorId).map((l) => [l.id, l.name])], current || "",
+    { class: "small-select", "aria-label": "Laag" });
+  sel.addEventListener("change", () => onChange(sel.value || null));
+  return sel;
+}
+
+// --- Ruimtes ----------------------------------------------------------------
+
+function roomsAside(floor, floorRooms) {
+  if (!floorRooms.length && !isEdit()) return null;
+  const nPhotos = (r) => ctx.bundle.photos.filter((p) => photoRoom(p)?.id === r.id).length;
+  return h("div", { class: "rooms-aside" },
+    h("h3", {}, "Ruimtes"),
+    floorRooms.length ? [
+      h("label", { class: "check" },
+        h("input", { type: "checkbox", checked: ui.showRooms, onchange: (e) => { ui.showRooms = e.target.checked; draw(); } }),
+        ` Toon ruimtes (${floorRooms.length})`),
+      h("ul", { class: "list" }, floorRooms.map((r) => h("li", {},
+        h("button", { class: "list-item", type: "button", onclick: () => openRoom(r) },
+          h("span", { class: "room-dot" }), h("span", {}, r.name),
+          nPhotos(r) ? h("span", { class: "meta" }, `${nPhotos(r)} foto${nPhotos(r) === 1 ? "" : "'s"}`) : null)))),
+    ] : h("p", { class: "hint" }, "Teken ruimtes, zoals Keuken of Badkamer. Foto's en details zijn daarna op ruimte te filteren."),
+    isEdit() ? h("button", { class: "btn small", type: "button", onclick: () => drawRoom(floor) }, "+ Ruimte tekenen") : null);
+}
+
+function drawRoom(floor, existing = null) {
+  closeModals();
+  measure.stop();
+  ui.placing = null;
+  ui.showRooms = true;
+  rooms.startDraw(floor.id, (points) => {
+    if (existing) {
+      run(async () => { await api.updateRoom(existing.id, { points }); ui.highlight = existing.id; await ctx.reload(); }, "Ruimte opnieuw getekend");
+      return;
+    }
+    forms.roomForm(null, async (name) => {
+      const row = await api.createRoom(ctx.bundle.project.id, floor.id, { name, points });
+      ui.highlight = row?.id;
+      await ctx.reload();
+      toast(`Ruimte "${name}" opgeslagen`, "ok");
+    });
+  });
+  if (ctx.tab === floor.id) draw(); else go(floor.id);
+}
+
+function detailsInRoom(r) {
+  const ids = new Set(markersOf((m) => m.floor_id === r.floor_id && rooms.pointInPolygon(m.x, m.y, r.points)).map((m) => m.detail_id));
+  return detailsSorted().filter((d) => ids.has(d.id));
+}
+
+function openRoom(r) {
+  closeModals();
+  const f = floorById(r.floor_id);
+  const photos = photosSorted(ctx.bundle.photos.filter((p) => photoRoom(p)?.id === r.id));
+  const details = detailsInRoom(r);
+  const edit = isEdit();
+  const m = modal({
+    title: r.name, wide: true,
+    content: [
+      h("p", { class: "sub" }, "Ruimte op " + (f?.name || "?")),
+      h("div", { class: "row-wrap" },
+        f ? h("button", { class: "btn small", type: "button", onclick: () => { ui.highlight = r.id; ui.showRooms = true; closeModals(); if (ctx.tab === f.id) draw(); else go(f.id); } }, "Toon op plattegrond") : null,
+        h("button", { class: "btn small", type: "button", onclick: () => { ui.filter = { ...emptyFilter(), room: r.id }; closeModals(); go("fotos"); } }, "Open in Foto's")),
+      h("h3", {}, `Details in deze ruimte (${details.length})`),
+      details.length
+        ? h("ol", { class: "list" }, details.map((d) => h("li", {},
+          h("button", { class: "list-item", type: "button", onclick: () => openDetail(d) }, numBadge(d.number), h("span", {}, d.title)))))
+        : h("p", { class: "hint" }, "Geen details geplaatst binnen deze ruimte."),
+      h("h3", {}, `Foto's (${photos.length})`),
+      photos.length ? photoGrid(photos) : h("p", { class: "hint" }, "Nog geen foto's in deze ruimte."),
+      edit ? h("div", { class: "form-actions spread" },
+        h("button", {
+          class: "btn danger-outline", type: "button",
+          onclick: async () => {
+            m.close();
+            if (await confirmModal(`Ruimte "${r.name}" verwijderen? Foto's en details blijven bestaan.`)) {
+              run(async () => { await api.deleteRoom(r.id); await ctx.reload(); }, "Ruimte verwijderd");
+            }
+          },
+        }, "Verwijderen"),
+        h("div", { class: "row-wrap" },
+          f ? h("button", { class: "btn", type: "button", onclick: () => drawRoom(f, r) }, "Opnieuw tekenen") : null,
+          h("button", {
+            class: "btn", type: "button",
+            onclick: () => { m.close(); forms.roomForm(r, async (name) => { await api.updateRoom(r.id, { name }); await ctx.reload(); openRoom(roomById(r.id)); }); },
+          }, "Hernoemen"),
+          h("button", {
+            class: "btn primary", type: "button",
+            onclick: () => { m.close(); forms.photoUploadForm(ctx.bundle, { room_id: r.id }, async () => { await ctx.reload(); openRoom(roomById(r.id)); }); },
+          }, "+ Foto's uploaden"))) : null,
+    ],
+  });
+}
+
+// Keuzelijsten voor de filters in de tabs Details en Foto's.
+function roomFilterOptions() {
+  return [["", "Alle ruimtes"], ["-", "Zonder ruimte"], ...floorsSorted().map((f) => ({
+    group: f.name, options: roomsOf(f.id).map((r) => [r.id, r.name]),
+  }))];
+}
+function layerFilterOptions() {
+  const names = new Map();
+  for (const l of allLayers()) if (!names.has(layerKey(l.name))) names.set(layerKey(l.name), l.name);
+  return [["", "Alle lagen"], ["-", "Zonder laag"],
+    ...[...names].sort((a, b) => a[1].localeCompare(b[1], "nl")).map(([k, n]) => ["n:" + k, n])];
+}
+const layerMatches = (value, layerId) => {
+  if (!value) return true;
+  const l = layerId && layerById(layerId);
+  return value === "-" ? !l : Boolean(l) && "n:" + layerKey(l.name) === value;
+};
+
 // --- Details ----------------------------------------------------------------
 
 function detailsView() {
-  const details = detailsSorted();
+  const all = detailsSorted();
+  const f = ui.detailFilter;
+  if (f.room && f.room !== "-" && !roomById(f.room)) f.room = "";
+  const details = all.filter((d) => {
+    const ms = markersOf((m) => m.detail_id === d.id);
+    const inRoom = f.room === "-" ? ms.every((m) => !markerRoom(m))
+      : !f.room || ms.some((m) => markerRoom(m)?.id === f.room);
+    const inLayer = !f.layer || (f.layer === "-" ? !ms.length || ms.some((m) => layerMatches("-", m.layer_id)) : ms.some((m) => layerMatches(f.layer, m.layer_id)));
+    return inRoom && inLayer;
+  });
+  const filterSel = (key, options) => {
+    const sel = select(key, options, f[key]);
+    sel.addEventListener("change", () => { f[key] = sel.value; draw(); });
+    return sel;
+  };
+  const anyFilter = f.room || f.layer;
   return h("section", { class: "section" },
     h("div", { class: "toolbar" },
       h("h2", {}, "Principedetails"),
@@ -381,12 +638,19 @@ function detailsView() {
         class: "btn primary", type: "button",
         onclick: () => forms.detailForm(ctx.bundle, null, async (row) => { await ctx.reload(); if (row) openDetail(detailById(row.id)); }),
       }, "+ Nieuw detail") : null),
+    all.length && (allRooms().length || allLayers().length) ? h("div", { class: "filters" },
+      allRooms().length ? filterSel("room", roomFilterOptions()) : null,
+      allLayers().length ? filterSel("layer", layerFilterOptions()) : null,
+      anyFilter ? h("button", { class: "btn small", type: "button", onclick: () => { ui.detailFilter = { room: "", layer: "" }; draw(); } }, "Filters wissen") : null,
+      h("span", { class: "meta" }, `${details.length} van ${all.length}`)) : null,
     details.length ? h("div", { class: "cards" }, details.map(detailCard))
-      : h("p", { class: "hint" }, isEdit() ? "Nog geen details. Voeg er een toe met \"+ Nieuw detail\"." : "Nog geen details."));
+      : h("p", { class: "hint" }, all.length ? "Geen details met deze filters."
+        : isEdit() ? "Nog geen details. Voeg er een toe met \"+ Nieuw detail\"." : "Nog geen details."));
 }
 
 function detailCard(d) {
-  const floors = markersOf((m) => m.detail_id === d.id).map((m) => floorById(m.floor_id)?.name).filter(Boolean);
+  const floors = markersOf((m) => m.detail_id === d.id).filter((m) => floorById(m.floor_id))
+    .map((m) => floorById(m.floor_id).name + (markerRoom(m) ? " · " + markerRoom(m).name : ""));
   const nPhotos = ctx.bundle.photos.filter((p) => p.detail_id === d.id).length;
   return h("button", { class: "card", type: "button", onclick: () => openDetail(d) },
     h("div", { class: "card-img" }, url(d.image_path) ? h("img", { src: url(d.image_path), alt: "", loading: "lazy" }) : h("span", {}, "Geen afbeelding")),
@@ -408,8 +672,13 @@ export function openDetail(d) {
   const pdf = url(d.pdf_path);
 
   const placedOn = h("div", { class: "chips" },
-    markers.length ? markers.map(({ m, f }) => h("span", { class: "chip" },
-      h("button", { class: "link", type: "button", onclick: () => { ui.highlight = d.id; closeModals(); go(f.id); } }, f.name),
+    markers.length ? markers.map(({ m, f }) => h("span", { class: "chip", style: layerStyle(m.layer_id) },
+      m.layer_id && layerById(m.layer_id) ? h("span", { class: "swatch-dot" }) : null,
+      h("button", { class: "link", type: "button", onclick: () => { ui.highlight = d.id; ui.hiddenLayers.delete(m.layer_id || "none:" + f.id); closeModals(); go(f.id); } },
+        f.name + (markerRoom(m) ? " · " + markerRoom(m).name : "")),
+      edit && layersOf(f.id).length ? layerSelect(f.id, m.layer_id, (layerId) => run(async () => {
+        await api.updateMarker(m.id, { layer_id: layerId }); await ctx.reload(); openDetail(detailById(d.id));
+      }, "Laag aangepast")) : !edit && m.layer_id && layerById(m.layer_id) ? h("span", { class: "meta" }, layerById(m.layer_id).name) : null,
       edit ? h("button", {
         class: "chip-x", type: "button", title: "Verwijder van " + f.name, "aria-label": "Verwijder van " + f.name,
         onclick: () => run(async () => { await api.deleteMarker(m.id); await ctx.reload(); openDetail(detailById(d.id)); }),
@@ -467,10 +736,13 @@ function filteredPhotos() {
     (!f.phase || p.phase === f.phase) &&
     (!f.kind || p.kind === f.kind) &&
     (!f.detail || (f.detail === "-" ? !p.detail_id : p.detail_id === f.detail)) &&
-    (!f.floor || (f.floor === "-" ? !p.floor_id : p.floor_id === f.floor))));
+    (!f.floor || (f.floor === "-" ? p.x == null : p.floor_id === f.floor)) &&
+    (!f.room || (f.room === "-" ? !photoRoom(p) : photoRoom(p)?.id === f.room)) &&
+    layerMatches(f.layer, p.layer_id)));
 }
 
 function photosView() {
+  if (ui.filter.room && ui.filter.room !== "-" && !roomById(ui.filter.room)) ui.filter.room = "";
   const list = filteredPhotos();
   const filterSel = (key, options) => {
     const s = select(key, options, ui.filter[key]);
@@ -490,7 +762,9 @@ function photosView() {
       filterSel("kind", [["", "Alle soorten"], ...KINDS]),
       filterSel("detail", [["", "Alle details"], ["-", "Zonder detail"], ...detailsSorted().map((d) => [d.id, `${d.number}. ${d.title}`])]),
       filterSel("floor", [["", "Alle plattegronden"], ["-", "Zonder locatie"], ...floorsSorted().map((f) => [f.id, f.name])]),
-      anyFilter ? h("button", { class: "btn small", type: "button", onclick: () => { ui.filter = { phase: "", kind: "", detail: "", floor: "" }; draw(); } }, "Filters wissen") : null,
+      allRooms().length ? filterSel("room", roomFilterOptions()) : null,
+      allLayers().length ? filterSel("layer", layerFilterOptions()) : null,
+      anyFilter ? h("button", { class: "btn small", type: "button", onclick: () => { ui.filter = emptyFilter(); draw(); } }, "Filters wissen") : null,
       h("span", { class: "meta" }, `${list.length} van ${ctx.bundle.photos.length}`)),
     list.length ? photoGrid(list)
       : h("p", { class: "hint" }, ctx.bundle.photos.length ? "Geen foto's met deze filters."
@@ -539,9 +813,13 @@ export function openPhoto(photo, list = [photo]) {
       h("dl", { class: "facts" },
         h("dt", {}, "Detail"),
         h("dd", {}, d ? h("button", { class: "link", type: "button", onclick: () => openDetail(d) }, `${d.number}. ${d.title}`) : "—"),
+        allRooms().length ? [h("dt", {}, "Ruimte"), h("dd", {}, photoRoom(p)
+          ? h("button", { class: "link", type: "button", onclick: () => openRoom(photoRoom(p)) }, photoRoom(p).name) : "—")] : null,
+        p.layer_id && layerById(p.layer_id) ? [h("dt", {}, "Laag"), h("dd", { style: layerStyle(p.layer_id) },
+          h("span", { class: "swatch-dot" }), " " + layerById(p.layer_id).name)] : null,
         h("dt", {}, "Locatie"),
         h("dd", {}, f && p.x != null
-          ? h("button", { class: "link", type: "button", onclick: () => { ui.highlight = p.id; ui.showPhotos = true; closeModals(); go(f.id); } }, "Toon op " + f.name)
+          ? h("button", { class: "link", type: "button", onclick: () => { ui.highlight = p.id; ui.showPhotos = true; ui.hiddenLayers.delete(p.layer_id || "none:" + f.id); closeModals(); go(f.id); } }, "Toon op " + f.name)
           : "—")),
       edit ? h("div", { class: "form-actions spread" },
         h("button", {
@@ -562,7 +840,7 @@ export function openPhoto(photo, list = [photo]) {
           }, f && p.x != null ? "Locatie wijzigen" : "Locatie aanwijzen"),
           h("button", {
             class: "btn primary", type: "button",
-            onclick: () => { m.close(); forms.photoEditForm(ctx.bundle, p, async () => { await ctx.reload(); openPhoto(ctx.bundle.photos.find((x) => x.id === p.id) || p, [p]); }); },
+            onclick: () => { m.close(); forms.photoEditForm(ctx.bundle, p, async () => { await ctx.reload(); openPhoto(ctx.bundle.photos.find((x) => x.id === p.id) || p, [p]); }, autoRoom(p)); },
           }, "Bewerken"))) : null);
   }
   render();

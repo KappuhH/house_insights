@@ -137,23 +137,25 @@ function bundlePaths(b) {
 }
 
 export async function loadProject(id) {
-  const [project, floors, details, markers, photos, comments] = await Promise.all([
+  const [project, floors, details, markers, photos, comments, rooms, layers] = await Promise.all([
     sb.from("projects").select("*").eq("id", id).maybeSingle().then(check),
     sb.from("floors").select("*").eq("project_id", id).then(check),
     sb.from("details").select("*").eq("project_id", id).then(check),
     sb.from("detail_markers").select("*").eq("project_id", id).then(check),
     sb.from("photos").select("*").eq("project_id", id).then(check),
     sb.from("comments").select("*").eq("project_id", id).then(check),
+    sb.from("rooms").select("*").eq("project_id", id).then(check),
+    sb.from("layers").select("*").eq("project_id", id).then(check),
   ]);
   if (!project) throw new Error("Project niet gevonden.");
-  const bundle = { project, floors, details, markers, photos, comments };
+  const bundle = { project, floors, details, markers, photos, comments, rooms, layers };
   bundle.urls = await signUrls(bundlePaths(bundle));
   return bundle;
 }
 
 export async function loadShared(token) {
   const { data, error } = await sb.functions.invoke("shared-project", { body: { token } });
-  if (!error && data && !data.error) return { comments: [], ...data };
+  if (!error && data && !data.error) return { comments: [], rooms: [], layers: [], ...data };
 
   let info = data;
   try { info = info || (await error?.context?.json?.()); } catch { /* geen JSON */ }
@@ -167,7 +169,7 @@ export async function loadShared(token) {
   const rpc = await sb.rpc("get_shared_project", { p_token: token });
   if (rpc.error) throw new Error("De deellink kon niet worden geladen. Probeer het later opnieuw.");
   if (!rpc.data) throw new Error("Link niet gevonden of ingetrokken");
-  return { comments: [], ...rpc.data, urls: {}, imagesUnavailable: true };
+  return { comments: [], rooms: [], layers: [], ...rpc.data, urls: {}, imagesUnavailable: true };
 }
 
 // --- Plattegronden ----------------------------------------------------------
@@ -226,10 +228,14 @@ export async function deleteDetail(detail) {
   await removeFiles([detail.image_path, detail.pdf_path]);
 }
 
-export async function setMarker(projectId, detailId, floorId, x, y) {
+export async function setMarker(projectId, detailId, floorId, x, y, extra = {}) {
   return check(await sb.from("detail_markers")
-    .upsert({ project_id: projectId, detail_id: detailId, floor_id: floorId, x, y }, { onConflict: "detail_id,floor_id" })
+    .upsert({ project_id: projectId, detail_id: detailId, floor_id: floorId, x, y, ...extra }, { onConflict: "detail_id,floor_id" })
     .select().single());
+}
+
+export async function updateMarker(id, fields) {
+  return check(await sb.from("detail_markers").update(fields).eq("id", id).select().single());
 }
 
 export async function deleteMarker(id) {
@@ -279,4 +285,32 @@ export async function moveComment(id, x, y) {
 
 export async function deleteComment(id) {
   check(await sb.from("comments").delete().eq("id", id));
+}
+
+// --- Ruimtes ----------------------------------------------------------------
+
+export async function createRoom(projectId, floorId, { name, points }) {
+  return check(await sb.from("rooms").insert({ project_id: projectId, floor_id: floorId, name, points }).select().single());
+}
+
+export async function updateRoom(id, fields) {
+  return check(await sb.from("rooms").update(fields).eq("id", id).select().single());
+}
+
+export async function deleteRoom(id) {
+  check(await sb.from("rooms").delete().eq("id", id));
+}
+
+// --- Lagen ------------------------------------------------------------------
+
+export async function createLayers(projectId, rows) {
+  return check(await sb.from("layers").insert(rows.map((r) => ({ project_id: projectId, ...r }))).select());
+}
+
+export async function updateLayer(id, fields) {
+  return check(await sb.from("layers").update(fields).eq("id", id).select().single());
+}
+
+export async function deleteLayer(id) {
+  check(await sb.from("layers").delete().eq("id", id));
 }

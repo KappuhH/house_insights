@@ -225,6 +225,49 @@ export function detailForm(bundle, detail, onDone) {
 const detailOptions = (bundle) => [["", "— Geen detail —"],
   ...[...bundle.details].sort((a, b) => a.number - b.number).map((d) => [d.id, `${d.number}. ${d.title}`])];
 
+const floorsInOrder = (bundle) => [...bundle.floors].sort((a, b) => a.sort_order - b.sort_order || String(a.created_at).localeCompare(String(b.created_at)));
+const byName = (a, b) => a.name.localeCompare(b.name, "nl");
+
+/** Keuzelijst per plattegrond gegroepeerd (voor ruimtes en lagen). */
+function groupedOptions(bundle, rows, first) {
+  return [first, ...floorsInOrder(bundle).map((f) => ({
+    group: f.name,
+    options: rows.filter((r) => r.floor_id === f.id).sort(byName).map((r) => [r.id, r.name]),
+  }))];
+}
+
+/**
+ * Bepaal plattegrond, ruimte en laag van een foto uit het formulier.
+ * Een foto met een locatie blijft op die plattegrond; zonder locatie volgt de plattegrond uit ruimte of laag.
+ */
+function photoPlacement(bundle, fd, positioned) {
+  const room = (bundle.rooms || []).find((r) => r.id === fd.get("room_id")) || null;
+  const layer = (bundle.layers || []).find((l) => l.id === fd.get("layer_id")) || null;
+  const floorName = (id) => bundle.floors.find((f) => f.id === id)?.name || "?";
+  if (room && layer && room.floor_id !== layer.floor_id) {
+    throw new Error(`Ruimte "${room.name}" ligt op ${floorName(room.floor_id)} en laag "${layer.name}" op ${floorName(layer.floor_id)}. Kies een ruimte en laag op dezelfde plattegrond.`);
+  }
+  if (positioned) {
+    for (const x of [room, layer]) {
+      if (x && x.floor_id !== positioned) {
+        throw new Error(`De foto staat op ${floorName(positioned)}, maar "${x.name}" ligt op ${floorName(x.floor_id)}. Kies er een op ${floorName(positioned)} of wis eerst de locatie.`);
+      }
+    }
+    return { room_id: room?.id || null, layer_id: layer?.id || null };
+  }
+  return { floor_id: room?.floor_id || layer?.floor_id || null, room_id: room?.id || null, layer_id: layer?.id || null };
+}
+
+function placementFields(bundle, current = {}, autoRoom = null) {
+  const rooms = bundle.rooms || [], layers = bundle.layers || [];
+  if (!rooms.length && !layers.length) return null;
+  return h("div", { class: "grid-2" },
+    rooms.length ? field("Ruimte", select("room_id",
+      groupedOptions(bundle, rooms, ["", autoRoom ? `Automatisch: ${autoRoom.name}` : "— Geen ruimte —"]), current.room_id || "")) : null,
+    layers.length ? field("Laag", select("layer_id",
+      groupedOptions(bundle, layers, ["", "— Geen laag —"]), current.layer_id || "")) : null);
+}
+
 function localDate(ms) {
   const d = new Date(ms);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -248,6 +291,7 @@ export function photoUploadForm(bundle, preset = {}, onDone) {
         field("Bouwfase", select("phase", PHASES, preset.phase || "algemeen")),
         field("Soort foto", select("kind", KINDS, preset.kind || "overzicht"))),
       field("Detail (optioneel)", select("detail_id", detailOptions(bundle), preset.detail_id || "")),
+      placementFields(bundle, preset),
       field("Bijschrift (optioneel)", h("input", { name: "caption", maxlength: "300" }), "Geldt voor alle gekozen foto's; per foto aan te passen."),
       h("small", { class: "field-hint" }, "De locatie op de plattegrond wijs je daarna per foto aan."),
     ],
@@ -259,6 +303,7 @@ export function photoUploadForm(bundle, preset = {}, onDone) {
         kind: fd.get("kind"),
         detail_id: fd.get("detail_id") || null,
         caption: String(fd.get("caption") || "").trim(),
+        ...photoPlacement(bundle, fd, null),
       };
       const failed = [];
       for (let i = 0; i < chosen.length; i++) {
@@ -287,7 +332,8 @@ export function photoUploadForm(bundle, preset = {}, onDone) {
   });
 }
 
-export function photoEditForm(bundle, photo, onDone) {
+export function photoEditForm(bundle, photo, onDone, autoRoom = null) {
+  const positioned = photo.x != null ? photo.floor_id : null;
   formModal({
     title: "Foto bewerken",
     fields: [
@@ -298,7 +344,10 @@ export function photoEditForm(bundle, photo, onDone) {
       h("div", { class: "grid-2" },
         field("Detail", select("detail_id", detailOptions(bundle), photo.detail_id || "")),
         field("Datum", h("input", { type: "date", name: "taken_at", value: photo.taken_at || "" }))),
-      h("small", { class: "field-hint" }, "De locatie op de plattegrond wijzig je met \"Locatie wijzigen\" bij de foto."),
+      placementFields(bundle, photo, autoRoom),
+      h("small", { class: "field-hint" }, positioned
+        ? "De ruimte volgt automatisch uit de locatie op de plattegrond; kies er alleen een als dat niet klopt."
+        : "De locatie op de plattegrond wijzig je met \"Locatie wijzigen\" bij de foto."),
     ],
     onSubmit: async (fd) => {
       const row = await api.updatePhoto(photo.id, {
@@ -307,6 +356,7 @@ export function photoEditForm(bundle, photo, onDone) {
         kind: fd.get("kind"),
         detail_id: fd.get("detail_id") || null,
         taken_at: fd.get("taken_at") || null,
+        ...(bundle.rooms?.length || bundle.layers?.length ? photoPlacement(bundle, fd, positioned) : {}),
       });
       await onDone?.(row);
     },
@@ -386,6 +436,63 @@ export function commentForm({ guest, floorName, onSubmit }) {
       if (guest && !author) throw new Error("Vul je naam in.");
       if (guest) { try { localStorage.setItem(GUEST_NAME_KEY, author); } catch { /* geen opslag */ } }
       await onSubmit({ body, author });
+    },
+  });
+}
+
+// --- Ruimtes en lagen -------------------------------------------------------
+
+export function roomForm(room, onSubmit) {
+  formModal({
+    title: room ? "Ruimte hernoemen" : "Nieuwe ruimte",
+    submitLabel: room ? "Opslaan" : "Ruimte opslaan",
+    fields: [field("Naam van de ruimte", h("input", {
+      name: "name", required: true, maxlength: "80", value: room?.name || "", placeholder: "bijv. Keuken", autocomplete: "off",
+    }))],
+    onSubmit: async (fd) => {
+      const name = String(fd.get("name") || "").trim();
+      if (!name) throw new Error("Vul een naam in.");
+      await onSubmit(name);
+    },
+  });
+}
+
+export const LAYER_COLORS = [
+  ["#2f5a41", "Bos"], ["#b8552c", "Terracotta"], ["#a8761a", "Stro"], ["#5f7d2a", "Mos"],
+  ["#3f6b8f", "Leisteen"], ["#7a5c99", "Heide"], ["#8a5a3b", "Hout"], ["#4b4b4b", "Antraciet"],
+];
+
+/** Laag aanmaken of wijzigen. Een nieuwe laag kan in één keer op meerdere plattegronden worden aangemaakt. */
+export function layerForm(bundle, floor, layer, onDone) {
+  const isNew = !layer;
+  const used = new Set((bundle.layers || []).filter((l) => l.floor_id === floor.id).map((l) => l.color));
+  const color = layer?.color || LAYER_COLORS.find(([c]) => !used.has(c))?.[0] || LAYER_COLORS[0][0];
+  const others = floorsInOrder(bundle).filter((f) => f.id !== floor.id);
+  formModal({
+    title: isNew ? `Nieuwe laag op ${floor.name}` : "Laag bewerken",
+    submitLabel: isNew ? "Toevoegen" : "Opslaan",
+    fields: [
+      field("Naam", h("input", { name: "name", required: true, maxlength: "60", value: layer?.name || "", placeholder: "bijv. Technische details, Ideeën", autocomplete: "off" })),
+      h("fieldset", { class: "swatches" }, h("legend", {}, "Kleur"),
+        LAYER_COLORS.map(([c, n]) => h("label", { class: "swatch", title: n },
+          h("input", { type: "radio", name: "color", value: c, checked: c === color, "aria-label": n }),
+          h("span", { style: "background:" + c })))),
+      isNew && others.length ? h("fieldset", { class: "checks" }, h("legend", {}, "Ook aanmaken op"),
+        others.map((f) => h("label", { class: "check" }, h("input", { type: "checkbox", name: "floors", value: f.id }), " " + f.name))) : null,
+      isNew ? h("small", { class: "field-hint" }, "Lagen met dezelfde naam op verschillende plattegronden worden samen gefilterd in de tabs Details en Foto's.") : null,
+    ],
+    onSubmit: async (fd) => {
+      const name = String(fd.get("name") || "").trim();
+      if (!name) throw new Error("Vul een naam in.");
+      const fields = { name, color: fd.get("color") || color };
+      if (isNew) {
+        const floorIds = [floor.id, ...fd.getAll("floors")];
+        const order = (fid) => 10 + Math.max(0, ...(bundle.layers || []).filter((l) => l.floor_id === fid).map((l) => l.sort_order));
+        const rows = await api.createLayers(bundle.project.id, floorIds.map((fid) => ({ ...fields, floor_id: fid, sort_order: order(fid) })));
+        await onDone?.(rows.find((r) => r.floor_id === floor.id));
+      } else {
+        await onDone?.(await api.updateLayer(layer.id, fields));
+      }
     },
   });
 }
