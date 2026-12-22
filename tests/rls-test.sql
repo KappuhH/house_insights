@@ -258,3 +258,27 @@ delete from floors where id = 'ffffffff-0000-0000-0000-000000000051';
 select 'Na verwijderen plattegrond: ruimtes ' || (select count(*) from rooms where project_id = 'aaaaaaaa-0000-0000-0000-000000000005')
   || ', foto ruimte ' || coalesce((select room_id::text from photos where id = '99999999-0000-0000-0000-000000000051'), 'null')
   || ', foto plattegrond ' || coalesce((select floor_id::text from photos where id = '99999999-0000-0000-0000-000000000051'), 'null');
+
+-- Tijdlijn
+reset role;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+insert into projects (id, name, share_token, timeline_token) values
+  ('aaaaaaaa-0000-0000-0000-000000000006', 'Huis T', 'bbbbbbbb-0000-4000-8000-000000000061', 'bbbbbbbb-0000-4000-8000-000000000062');
+insert into floors (id, project_id, name, image_path) values
+  ('ffffffff-0000-0000-0000-000000000061', 'aaaaaaaa-0000-0000-0000-000000000006', 'BG', 'geheim.png');
+insert into photos (project_id, image_path, caption, taken_at, on_timeline) values
+  ('aaaaaaaa-0000-0000-0000-000000000006', 'a.jpg', 'Oud', '2026-01-10', true),
+  ('aaaaaaaa-0000-0000-0000-000000000006', 'b.jpg', 'Nieuw', '2026-05-02', true),
+  ('aaaaaaaa-0000-0000-0000-000000000006', 'c.jpg', 'Privé', '2026-06-01', false);
+reset role;
+select pg_temp.as_user(null);
+select 'Tijdlijn gast: ' || (select string_agg(x->>'caption', ',') from jsonb_array_elements(get_shared_timeline('bbbbbbbb-0000-4000-8000-000000000062')->'photos') x);
+select 'Tijdlijn zonder plattegronden: ' || coalesce(get_shared_timeline('bbbbbbbb-0000-4000-8000-000000000062')->>'floors', 'geen');
+select 'Tijdlijn met projectlink: ' || coalesce(get_shared_timeline('bbbbbbbb-0000-4000-8000-000000000061')::text, 'null');
+select 'Projectlink met tijdlijntoken: ' || coalesce(get_shared_project('bbbbbbbb-0000-4000-8000-000000000062')::text, 'null');
+reset role;
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
+update projects set timeline_token = null where id = 'aaaaaaaa-0000-0000-0000-000000000006';
+reset role;
+select pg_temp.as_user(null);
+select 'Tijdlijn na intrekken: ' || coalesce(get_shared_timeline('bbbbbbbb-0000-4000-8000-000000000062')::text, 'null');

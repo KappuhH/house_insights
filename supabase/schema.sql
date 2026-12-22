@@ -89,6 +89,14 @@ alter table public.floors add constraint floors_scale_check check (
       and scale_x1 between 0 and 100 and scale_y1 between 0 and 100
       and scale_x2 between 0 and 100 and scale_y2 between 0 and 100));
 
+-- Tijdlijn: een aparte deellink die alleen de gekozen foto's toont (geen plattegronden of details).
+alter table public.projects add column if not exists timeline_token uuid;
+do $$ begin
+  alter table public.projects add constraint projects_timeline_token_key unique (timeline_token);
+exception when duplicate_object or duplicate_table then null; end $$;
+alter table public.photos add column if not exists on_timeline boolean not null default false;
+create index if not exists photos_timeline_idx on public.photos (project_id) where on_timeline;
+
 -- Mogen gasten met de deellink opmerkingen plaatsen?
 alter table public.projects add column if not exists share_comments boolean not null default true;
 
@@ -331,6 +339,24 @@ language sql stable security definer set search_path = '' as $$
 $$;
 
 revoke all on function public.get_shared_project(uuid) from public;
+
+-- Tijdlijn via de tijdlijnlink: alleen projectnaam, omschrijving en de foto's die op de tijdlijn staan.
+create or replace function public.get_shared_timeline(p_token uuid)
+returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object(
+    'project', jsonb_build_object('name', p.name, 'description', p.description),
+    'photos', (select coalesce(jsonb_agg(jsonb_build_object(
+                 'id', ph.id, 'image_path', ph.image_path, 'thumb_path', ph.thumb_path, 'caption', ph.caption,
+                 'phase', ph.phase, 'taken_at', ph.taken_at, 'created_at', ph.created_at)
+                 order by coalesce(ph.taken_at, ph.created_at::date) desc, ph.created_at desc), '[]'::jsonb)
+               from public.photos ph where ph.project_id = p.id and ph.on_timeline)
+  )
+  from public.projects p
+  where p_token is not null and p.timeline_token = p_token;
+$$;
+revoke all on function public.get_shared_timeline(uuid) from public;
+grant execute on function public.get_shared_timeline(uuid) to anon, authenticated, service_role;
 grant execute on function public.get_shared_project(uuid) to anon, authenticated, service_role;
 
 -- Opmerking plaatsen via de deellink (zonder account).

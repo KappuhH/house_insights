@@ -15,14 +15,14 @@
   window.__MOCK_FILES__ = files;
 
   const defaults = {
-    projects: () => ({ owner_id: session?.user.id, description: "", share_token: null, share_comments: true }),
+    projects: () => ({ owner_id: session?.user.id, description: "", share_token: null, timeline_token: null, share_comments: true }),
     comments: () => ({ author_name: "Gast", is_guest: true, resolved_at: null }),
     floors: () => ({ sort_order: 0, width: null, height: null, scale_x1: null, scale_y1: null, scale_x2: null, scale_y2: null, scale_m: null }),
     details: () => ({ description: "", image_path: null, pdf_path: null }),
     detail_markers: () => ({ layer_id: null }),
     rooms: () => ({}),
     layers: () => ({ color: "#2f5a41", sort_order: 0 }),
-    photos: () => ({ room_id: null, layer_id: null, caption: "", phase: "algemeen", kind: "overzicht", detail_id: null, floor_id: null, x: null, y: null, thumb_path: null, taken_at: null }),
+    photos: () => ({ on_timeline: false, room_id: null, layer_id: null, caption: "", phase: "algemeen", kind: "overzicht", detail_id: null, floor_id: null, x: null, y: null, thumb_path: null, taken_at: null }),
   };
   const ownProject = (pid) => db.projects.some((p) => p.id === pid && p.owner_id === session?.user.id);
   const visible = (table, r) => (table === "projects" ? r.owner_id === session?.user.id : ownProject(r.project_id));
@@ -133,11 +133,22 @@
       comments: of("comments").filter((c) => !c.resolved_at) };
   }
 
+  function timelineData(token) {
+    const project = db.projects.find((p) => p.timeline_token && p.timeline_token === token);
+    if (!project) return null;
+    const day = (p) => p.taken_at || p.created_at.slice(0, 10);
+    const photos = db.photos.filter((p) => p.project_id === project.id && p.on_timeline)
+      .sort((a, b) => day(b).localeCompare(day(a)) || b.created_at.localeCompare(a.created_at))
+      .map(({ id, image_path, thumb_path, caption, phase, taken_at, created_at }) => ({ id, image_path, thumb_path, caption, phase, taken_at, created_at }));
+    return { project: { name: project.name, description: project.description }, photos };
+  }
+
   window.__SUPABASE_MOCK__ = {
     from: (t) => new Query(t),
     async rpc(name, args) {
       await delay();
       if (name === "get_shared_project") return { data: sharedData(args.p_token), error: null };
+      if (name === "get_shared_timeline") return { data: timelineData(args.p_token), error: null };
       if (name === "add_shared_comment") {
         const project = db.projects.find((p) => p.share_token && p.share_token === args.p_token);
         if (!project) return { data: null, error: { message: "Link niet gevonden of ingetrokken" } };
@@ -197,6 +208,13 @@
         await delay();
         if (window.__MOCK_FUNCTION_FAILS__) {
           return { data: null, error: { message: "Edge Function returned a non-2xx status code", context: { status: 500, json: async () => ({ error: "Serverfout", stage: "storage" }) } } };
+        }
+        if (body.kind === "timeline") {
+          const tl = timelineData(body.token);
+          if (!tl) return { data: null, error: { message: "404", context: { status: 404, json: async () => ({ error: "Link niet gevonden of ingetrokken" }) } } };
+          tl.urls = {};
+          for (const p of tl.photos) for (const k of ["image_path", "thumb_path"]) if (p[k]) tl.urls[p[k]] = signed(p[k]);
+          return { data: tl, error: null };
         }
         const out = sharedData(body.token);
         if (!out) return { data: null, error: { message: "404", context: { status: 404, json: async () => ({ error: "Link niet gevonden of ingetrokken" }) } } };

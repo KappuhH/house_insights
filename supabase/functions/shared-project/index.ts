@@ -5,7 +5,8 @@
 //   supabase functions deploy shared-project --no-verify-jwt
 //
 // 1. De projectgegevens komen uit de databasefunctie public.get_shared_project(token),
-//    die alleen iets teruggeeft als het token klopt.
+//    die alleen iets teruggeeft als het token klopt. Met { kind: "timeline" } wordt de
+//    tijdlijnlink gebruikt: public.get_shared_timeline(token), alleen de tijdlijnfoto's.
 // 2. Met de geheime sleutel van het project (automatisch beschikbaar in Edge Functions)
 //    worden tijdelijke links naar de bestanden in de privé bucket gemaakt.
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -51,8 +52,11 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
   let token = "";
+  let kind = "project";
   try {
-    token = String((await req.json())?.token ?? "");
+    const body = await req.json();
+    token = String(body?.token ?? "");
+    if (body?.kind === "timeline") kind = "timeline";
   } catch {
     return json({ error: "Ongeldig verzoek" }, 400);
   }
@@ -69,7 +73,8 @@ Deno.serve(async (req) => {
     return fail("client", err);
   }
 
-  const { data, error } = await admin.rpc("get_shared_project", { p_token: token });
+  const rpcName = kind === "timeline" ? "get_shared_timeline" : "get_shared_project";
+  const { data, error } = await admin.rpc(rpcName, { p_token: token });
   if (error) return fail("database", error);
   if (!data) return json({ error: "Link niet gevonden of ingetrokken" }, 404);
 

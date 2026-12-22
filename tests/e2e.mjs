@@ -436,6 +436,43 @@ try {
   await page.getByRole("button", { name: "Filters wissen" }).click();
   ok("laag van een foto gewijzigd in de fotoviewer");
 
+  // Tijdlijn: foto's aan- en uitzetten
+  const onTl = () => page.evaluate(() => window.__MOCK_DB__.photos.filter((p) => p.on_timeline).length);
+  await page.locator(".photo-tile").first().click();
+  await dialog().locator("input[name=on_timeline]").check();
+  await page.waitForFunction(() => window.__MOCK_DB__.photos.filter((p) => p.on_timeline).length === 1);
+  await dialog().getByRole("button", { name: "Sluiten" }).click();
+  await page.locator(".photo-tile .tl-badge").first().waitFor();
+  await page.getByRole("button", { name: "Selecteren", exact: true }).click();
+  await page.locator(".selection-bar").getByRole("button", { name: "Alles (3)" }).click();
+  await page.locator(".selection-bar").getByRole("button", { name: "Op tijdlijn" }).click();
+  await page.getByText("3 foto's op de tijdlijn gezet").waitFor();
+  assert(await onTl() === 3, "3 op tijdlijn");
+  await page.locator(".photo-tile").nth(2).click();
+  await page.locator(".selection-bar").getByRole("button", { name: "Van tijdlijn" }).click();
+  await page.getByText("1 foto van de tijdlijn gehaald").waitFor();
+  assert(await onTl() === 2, "2 op tijdlijn");
+  await page.getByRole("button", { name: "Selecteren stoppen" }).click();
+  await page.locator("select[name=timeline]").selectOption("nee");
+  assert(await page.locator(".photo-tile").count() === 1, "filter niet op tijdlijn");
+  await page.getByRole("button", { name: "Filters wissen" }).click();
+  ok("foto's op de tijdlijn gezet (los en in bulk) en eraf gehaald; filter op tijdlijn");
+
+  // Tab Tijdlijn en tijdlijnlink
+  await page.getByRole("tab", { name: /Tijdlijn/ }).click();
+  await page.getByRole("heading", { name: "Tijdlijn", exact: true }).waitFor();
+  assert(await page.locator(".tl-photo").count() === 2, "2 foto's op tijdlijn-tab");
+  const days = await page.locator(".tl-day time").evaluateAll((els) => els.map((e) => e.getAttribute("datetime")));
+  assert(days.length >= 1 && [...days].sort().reverse().join() === days.join(), "nieuwste eerst: " + days);
+  await page.getByRole("button", { name: "Tijdlijn delen" }).click();
+  await dialog().getByRole("button", { name: "Tijdlijnlink aanmaken" }).click();
+  const timelineLink = await dialog().locator(".share-input").inputValue();
+  assert(timelineLink.includes("#/tijdlijn/"), "tijdlijnlink " + timelineLink);
+  await dialog().getByRole("button", { name: "Sluiten" }).click();
+  await page.getByRole("button", { name: "Tijdlijn gedeeld ✓" }).waitFor();
+  await shot("06c-tijdlijn-tab");
+  ok("tijdlijn-tab toont de tijdlijnfoto's; tijdlijnlink aangemaakt");
+
   // Delen
   await page.getByRole("button", { name: "Delen" }).click();
   await dialog().getByRole("button", { name: "Deellink aanmaken" }).click();
@@ -459,6 +496,26 @@ try {
   await page.getByRole("tab", { name: /Foto's/ }).click();
   assert(await page.getByRole("button", { name: "+ Foto's uploaden" }).count() === 0, "geen upload in deellink");
   ok("deellink werkt alleen-lezen zonder in te loggen");
+
+  // Openbare tijdlijnpagina (niet ingelogd)
+  await page.goto(timelineLink);
+  await page.locator(".tl-hero h1", { hasText: "Den Blieklaan 60" }).waitFor();
+  await page.locator(".tl-hero .eyebrow", { hasText: "Volg de bouw" }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll(".tl-photo img").length === 2 && [...document.querySelectorAll(".tl-photo img")].every((i) => i.naturalWidth > 0));
+  assert(await page.locator(".plan, .tabs, .marker").count() === 0, "geen plattegronden of tabs op tijdlijn");
+  assert(await page.getByRole("button", { name: "Bewerken" }).count() === 0, "niets te bewerken op tijdlijn");
+  await shot("08a-tijdlijn-openbaar");
+  await page.locator(".tl-photo").first().click();
+  await dialog().locator(".photo-view img").waitFor();
+  await dialog().getByRole("button", { name: "Volgende" }).click();
+  await dialog().locator(".meta", { hasText: "2 / 2" }).waitFor();
+  await dialog().getByRole("button", { name: "Sluiten" }).click();
+  ok("openbare tijdlijn: alleen de tijdlijnfoto's, zonder plattegronden, met fotoviewer");
+  await page.goto(timelineLink.replace(/[0-9a-f]{12}$/, "000000000000"));
+  await page.getByText("Deze tijdlijn bestaat niet").waitFor();
+  ok("onbekende tijdlijnlink geeft een nette melding");
+  await page.goto(link);
+  await page.getByRole("heading", { name: "Den Blieklaan 60" }).waitFor();
 
   // Gast ziet ruimtes en lagen en kan filteren
   await page.getByRole("tab", { name: "Begane grond" }).click();
@@ -594,6 +651,6 @@ try {
   errors.push(err.message);
 }
 await browser.close();
-const real = errors.filter((e) => !/favicon|Link niet gevonden of ingetrokken|status of 500|Deellink-functie mislukt|dezelfde plattegrond/.test(e)); // laatste is verwacht (ingetrokken link)
+const real = errors.filter((e) => !/favicon|Link niet gevonden of ingetrokken|status of 500|Deellink-functie mislukt|dezelfde plattegrond|tijdlijn bestaat niet|status of 404/.test(e)); // laatste is verwacht (ingetrokken link)
 if (real.length) { console.error("\nFouten:\n" + real.join("\n")); process.exit(1); }
 console.log("\nAlle stappen geslaagd.");
