@@ -4,6 +4,7 @@ import * as api from "./api.js";
 import { h, clear, formModal, field, toast, formatDate } from "./dom.js";
 import { renderProject } from "./project.js";
 import * as forms from "./forms.js";
+import { timelinePage } from "./timeline.js";
 
 const app = document.getElementById("app");
 const userBox = document.getElementById("user-box");
@@ -20,6 +21,10 @@ async function route() {
   if (a === "share" && b) {
     renderUser(null);
     return projectRoute(seq, { key: "share:" + b, load: () => api.loadShared(b), readonly: true, shareToken: b, base: `#/share/${encodeURIComponent(b)}`, tab: c });
+  }
+  if ((a === "tijdlijn" || a === "timeline") && b) {
+    renderUser(null);
+    return timelineRoute(seq, b);
   }
   if (!state.session) { renderUser(null); state.bundle = null; state.bundleKey = null; return authView(); }
   renderUser(state.session.user);
@@ -81,6 +86,23 @@ async function projectRoute(seq, { key, load, readonly, shareToken, base, tab })
   }
 }
 
+// --- Openbare tijdlijn ------------------------------------------------------
+
+async function timelineRoute(seq, token) {
+  state.bundleKey = null;
+  document.title = "Tijdlijn – BuildStory";
+  loading();
+  try {
+    const data = await api.loadTimeline(token);
+    if (seq !== state.seq) return;
+    timelinePage(app, data);
+    document.title = data.project.name + " – tijdlijn – BuildStory";
+  } catch (err) {
+    console.error(err);
+    if (seq === state.seq) errorView(err, false);
+  }
+}
+
 // --- Projectenoverzicht -----------------------------------------------------
 
 async function projectsView(seq) {
@@ -104,7 +126,8 @@ async function projectsView(seq) {
           h("div", { class: "card-title" }, h("strong", {}, p.name),
             h("span", { class: "row-wrap" },
               p.open_comments ? h("span", { class: "tag comment-tag" }, `${p.open_comments} open opmerking${p.open_comments === 1 ? "" : "en"}`) : null,
-              p.share_token ? h("span", { class: "tag light" }, "Gedeeld") : null)),
+              p.share_token ? h("span", { class: "tag light" }, "Gedeeld") : null,
+              p.timeline_token ? h("span", { class: "tag light" }, "Tijdlijn gedeeld") : null)),
           p.description ? h("p", { class: "clamp" }, p.description) : null,
           h("p", { class: "meta" }, "Aangemaakt " + formatDate(p.created_at))))))
       : h("div", { class: "empty" },

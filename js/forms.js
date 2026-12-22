@@ -291,6 +291,7 @@ export function photoUploadForm(bundle, preset = {}, onDone) {
         field("Bouwfase", select("phase", PHASES, preset.phase || "algemeen")),
         field("Detail (optioneel)", select("detail_id", detailOptions(bundle), preset.detail_id || ""))),
       placementFields(bundle, preset),
+      h("label", { class: "check" }, h("input", { type: "checkbox", name: "on_timeline", checked: Boolean(preset.on_timeline) }), " Op de tijdlijn tonen"),
       field("Bijschrift (optioneel)", h("input", { name: "caption", maxlength: "300" }), "Geldt voor alle gekozen foto's; per foto aan te passen."),
       h("small", { class: "field-hint" }, "De locatie op de plattegrond wijs je daarna per foto aan."),
     ],
@@ -301,6 +302,7 @@ export function photoUploadForm(bundle, preset = {}, onDone) {
         phase: fd.get("phase"),
         detail_id: fd.get("detail_id") || null,
         caption: String(fd.get("caption") || "").trim(),
+        on_timeline: fd.get("on_timeline") === "on",
         ...photoPlacement(bundle, fd, null),
       };
       const failed = [];
@@ -340,6 +342,7 @@ export function photoEditForm(bundle, photo, onDone, autoRoom = null) {
         field("Bouwfase", select("phase", PHASES, photo.phase)),
         field("Datum", h("input", { type: "date", name: "taken_at", value: photo.taken_at || "" }))),
       field("Detail", select("detail_id", detailOptions(bundle), photo.detail_id || "")),
+      h("label", { class: "check" }, h("input", { type: "checkbox", name: "on_timeline", checked: Boolean(photo.on_timeline) }), " Op de tijdlijn tonen"),
       placementFields(bundle, photo, autoRoom),
       h("small", { class: "field-hint" }, positioned
         ? "De ruimte volgt automatisch uit de locatie op de plattegrond; kies er alleen een als dat niet klopt."
@@ -351,6 +354,7 @@ export function photoEditForm(bundle, photo, onDone, autoRoom = null) {
         phase: fd.get("phase"),
         detail_id: fd.get("detail_id") || null,
         taken_at: fd.get("taken_at") || null,
+        on_timeline: fd.get("on_timeline") === "on",
         ...(bundle.rooms?.length || bundle.layers?.length ? photoPlacement(bundle, fd, positioned) : {}),
       });
       await onDone?.(row);
@@ -359,6 +363,52 @@ export function photoEditForm(bundle, photo, onDone, autoRoom = null) {
 }
 
 // --- Delen ------------------------------------------------------------------
+
+/** Delen van de tijdlijn: een aparte link die alleen de tijdlijnfoto's toont. */
+export function timelineShareDialog(bundle, onDone) {
+  const m = modal({ title: "Tijdlijn delen" });
+  const busy = (btn, fn) => async () => {
+    btn.disabled = true;
+    try { await fn(); } catch (err) { toast(err.message, "error"); } finally { btn.disabled = false; }
+  };
+  const setToken = async (token) => {
+    bundle.project = await api.setTimelineToken(bundle.project.id, token);
+    render();
+    onDone?.();
+  };
+  function render() {
+    const token = bundle.project.timeline_token;
+    const n = bundle.photos.filter((p) => p.on_timeline).length;
+    const body = clear(m.body);
+    body.append(h("p", {}, "Met de tijdlijnlink volgen geïnteresseerden de bouw: ze zien alleen de foto's die je op de tijdlijn zet, met datum, bouwfase en bijschrift. Plattegronden, details en opmerkingen blijven privé. Er is geen account nodig."),
+      h("p", { class: "meta" }, `Nu ${n} foto${n === 1 ? "" : "'s"} op de tijdlijn.`));
+    if (!token) {
+      const create = h("button", { class: "btn primary", type: "button" }, "Tijdlijnlink aanmaken");
+      create.addEventListener("click", busy(create, () => setToken(crypto.randomUUID())));
+      body.append(h("div", { class: "form-actions" }, create));
+      return;
+    }
+    const link = api.appUrl() + "#/tijdlijn/" + token;
+    const input = h("input", { readonly: true, value: link, class: "share-input", onfocus: (e) => e.target.select() });
+    const copy = h("button", { class: "btn primary", type: "button" }, "Kopiëren");
+    copy.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(link); toast("Link gekopieerd", "ok"); } catch { input.select(); document.execCommand?.("copy"); }
+    });
+    const renew = h("button", { class: "btn", type: "button" }, "Nieuwe link maken");
+    renew.addEventListener("click", busy(renew, () => setToken(crypto.randomUUID())));
+    const revoke = h("button", { class: "btn danger-outline", type: "button" }, "Link intrekken");
+    revoke.addEventListener("click", busy(revoke, () => setToken(null)));
+    body.append(
+      h("div", { class: "row-wrap nowrap" }, input, copy),
+      h("div", { class: "row-wrap" },
+        h("a", { class: "btn small", href: link, target: "_blank", rel: "noopener" }, "Openen"),
+        h("a", { class: "btn small", href: "mailto:?subject=" + encodeURIComponent("Volg de bouw van " + bundle.project.name) + "&body=" + encodeURIComponent("Volg de bouw via deze tijdlijn:\n" + link) }, "Mailen"),
+        h("a", { class: "btn small", href: "https://wa.me/?text=" + encodeURIComponent("Volg de bouw van " + bundle.project.name + ": " + link), target: "_blank", rel: "noopener" }, "WhatsApp")),
+      h("p", { class: "hint" }, "Met \"Nieuwe link maken\" of \"Link intrekken\" werkt de oude link niet meer. Dit staat los van de projectdeellink."),
+      h("div", { class: "form-actions spread" }, revoke, renew));
+  }
+  render();
+}
 
 export function shareDialog(bundle, onDone) {
   const m = modal({ title: "Project delen" });

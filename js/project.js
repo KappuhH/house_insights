@@ -4,6 +4,7 @@ import * as api from "./api.js";
 import * as forms from "./forms.js";
 import * as measure from "./measure.js";
 import * as rooms from "./rooms.js";
+import { timelineView } from "./timeline.js";
 import { PHASES, label } from "./constants.js";
 
 const ui = {
@@ -17,13 +18,13 @@ const ui = {
   showRooms: true,
   hiddenLayers: new Set(), // laag-id's (of "none:<plattegrond-id>") die verborgen zijn op de plattegrond
   activeLayer: {},         // plattegrond-id -> laag-id voor nieuwe plaatsingen
-  filter: { phase: "", detail: "", floor: "", room: "", layer: "" },
+  filter: { phase: "", detail: "", floor: "", room: "", layer: "", timeline: "" },
   selecting: false,       // foto's selecteren in de tab Foto's
   selected: new Set(),
   detailFilter: { room: "", layer: "" },
   projectId: null,
 };
-const emptyFilter = () => ({ phase: "", detail: "", floor: "", room: "", layer: "" });
+const emptyFilter = () => ({ phase: "", detail: "", floor: "", room: "", layer: "", timeline: "" });
 
 let ctx; // { root, bundle, readonly, tab, base, reload, go }
 
@@ -79,6 +80,7 @@ const photoRoom = (p) => (p.room_id && roomById(p.room_id)) || (p.x != null ? ro
 const autoRoom = (p) => (p.x != null ? rooms.roomAt(allRooms(), p.floor_id, p.x, p.y) : null);
 const markerRoom = (m) => rooms.roomAt(allRooms(), m.floor_id, m.x, m.y);
 const layerStyle = (id) => { const l = id && layerById(id); return l ? `--layer:${l.color}` : null; };
+const timelinePhotos = () => ctx.bundle.photos.filter((p) => p.on_timeline);
 const photosSorted = (list = ctx.bundle.photos) => [...list].sort((a, b) =>
   String(b.taken_at || b.created_at).localeCompare(String(a.taken_at || a.created_at)));
 
@@ -135,13 +137,14 @@ const cameraSvg = () => {
 function draw() {
   const floors = floorsSorted();
   let tab = ctx.tab;
-  if (!tab || (!["details", "fotos", "opmerkingen"].includes(tab) && !floorById(tab))) tab = floors[0]?.id || "details";
+  if (!tab || (!["details", "fotos", "tijdlijn", "opmerkingen"].includes(tab) && !floorById(tab))) tab = floors[0]?.id || "details";
   ctx.tab = tab;
   const root = clear(ctx.root);
   root.append(header(), tabsBar(floors, tab));
   if (ui.placing) root.append(placingBanner(tab));
   if (tab === "details") root.append(detailsView());
   else if (tab === "fotos") root.append(photosView());
+  else if (tab === "tijdlijn") root.append(timelineTab());
   else if (tab === "opmerkingen") root.append(commentsView());
   else root.append(floorView(floorById(tab)));
 }
@@ -176,6 +179,7 @@ function tabsBar(floors, tab) {
     floors.map((f) => item(f.id, f.name)),
     item("details", `Details (${ctx.bundle.details.length})`),
     item("fotos", `Foto's (${ctx.bundle.photos.length})`),
+    !ctx.readonly || timelinePhotos().length ? item("tijdlijn", `Tijdlijn (${timelinePhotos().length})`) : null,
     canComment() || comments().length ? item("opmerkingen", `Opmerkingen (${openComments().length})`) : null,
     isEdit() ? h("button", {
       class: "tab add", type: "button",
@@ -742,7 +746,8 @@ function filteredPhotos() {
     (!f.detail || (f.detail === "-" ? !p.detail_id : p.detail_id === f.detail)) &&
     (!f.floor || (f.floor === "-" ? p.x == null : p.floor_id === f.floor)) &&
     (!f.room || (f.room === "-" ? !photoRoom(p) : photoRoom(p)?.id === f.room)) &&
-    layerMatches(f.layer, p.layer_id)));
+    layerMatches(f.layer, p.layer_id) &&
+    (!f.timeline || (f.timeline === "ja") === Boolean(p.on_timeline))));
 }
 
 function photosView() {
@@ -773,6 +778,7 @@ function photosView() {
       filterSel("floor", [["", "Alle plattegronden"], ["-", "Zonder locatie"], ...floorsSorted().map((f) => [f.id, f.name])]),
       allRooms().length ? filterSel("room", roomFilterOptions()) : null,
       allLayers().length ? filterSel("layer", layerFilterOptions()) : null,
+      !ctx.readonly ? filterSel("timeline", [["", "Tijdlijn: alle"], ["ja", "Op de tijdlijn"], ["nee", "Niet op de tijdlijn"]]) : null,
       anyFilter ? h("button", { class: "btn small", type: "button", onclick: () => { ui.filter = emptyFilter(); draw(); } }, "Filters wissen") : null,
       h("span", { class: "meta" }, `${list.length} van ${ctx.bundle.photos.length}`)),
     list.length ? photoGrid(list, isEdit() && ui.selecting)
@@ -795,6 +801,7 @@ function photoGrid(list, selecting = false) {
     },
       h("img", { src: url(p.thumb_path) || url(p.image_path), alt: p.caption || "Foto", loading: "lazy" }),
       selecting ? h("span", { class: "pick", "aria-hidden": "true" }, picked ? "✓" : "") : null,
+      p.on_timeline && !ctx.readonly ? h("span", { class: "tl-badge", title: "Op de tijdlijn" }, "Tijdlijn") : null,
       h("span", { class: "tags" },
         h("span", { class: "tag phase-" + p.phase }, label(PHASES, p.phase)),
         layer ? h("span", { class: "tag layer-tag", style: layerStyle(layer.id) }, h("span", { class: "swatch-dot" }), layer.name) : null,
@@ -860,7 +867,45 @@ function selectionBar(list) {
           }
         });
       },
-    }, "Toewijzen")) : h("span", { class: "hint" }, "Maak eerst een laag aan op een plattegrond (Beheer → Lagen → + Laag)."));
+    }, "Toewijzen")) : h("span", { class: "hint" }, "Maak eerst een laag aan op een plattegrond (Beheer → Lagen → + Laag)."),
+    h("span", { class: "row-wrap" },
+      h("button", { class: "btn small", type: "button", disabled: !n, onclick: () => setTimeline(chosen(), true) }, "Op tijdlijn"),
+      h("button", { class: "btn small", type: "button", disabled: !n, onclick: () => setTimeline(chosen(), false) }, "Van tijdlijn")));
+}
+
+function setTimeline(photos, on) {
+  run(async () => {
+    const todo = photos.filter((p) => Boolean(p.on_timeline) !== on);
+    for (const p of todo) await api.updatePhoto(p.id, { on_timeline: on });
+    ui.selected.clear();
+    await ctx.reload();
+    toast(`${photos.length} foto${photos.length === 1 ? "" : "'s"} ${on ? "op de tijdlijn gezet" : "van de tijdlijn gehaald"}`, "ok");
+  });
+}
+
+// --- Tijdlijn ---------------------------------------------------------------
+
+function timelineTab() {
+  const p = ctx.bundle.project;
+  const list = timelinePhotos();
+  const link = p.timeline_token ? api.appUrl() + "#/tijdlijn/" + p.timeline_token : null;
+  return h("section", { class: "section" },
+    h("div", { class: "toolbar" },
+      h("div", {},
+        h("h2", {}, "Tijdlijn"),
+        !ctx.readonly ? h("p", { class: "sub" }, "Een aparte pagina voor geïnteresseerden die de bouw willen volgen. Alleen de foto's die je op de tijdlijn zet zijn te zien, geen plattegronden of details.") : null),
+      !ctx.readonly ? h("div", { class: "row-wrap" },
+        link ? h("a", { class: "btn", href: link, target: "_blank", rel: "noopener" }, "Bekijk als bezoeker") : null,
+        h("button", { class: "btn primary", type: "button", onclick: () => forms.timelineShareDialog(ctx.bundle, ctx.reload) },
+          p.timeline_token ? "Tijdlijn gedeeld ✓" : "Tijdlijn delen")) : null),
+    !ctx.readonly ? h("p", { class: "hint" }, isEdit()
+      ? "Zet foto's op de tijdlijn met het vinkje \"Op tijdlijn\" bij een foto, of selecteer er meerdere in de tab Foto's."
+      : "Zet Beheer aan om foto's op de tijdlijn te zetten of eraf te halen.") : null,
+    timelineView({
+      photos: list, urls: ctx.bundle.urls,
+      emptyText: ctx.readonly ? "Er staan nog geen foto's op de tijdlijn." : "Nog geen foto's op de tijdlijn. Open een foto en zet het vinkje \"Op tijdlijn\" aan.",
+      onEditPhoto: isEdit() ? (photo) => openPhoto(ctx.bundle.photos.find((x) => x.id === photo.id) || photo, photosSorted(list)) : null,
+    }));
 }
 
 export function openPhoto(photo, list = [photo]) {
@@ -909,6 +954,13 @@ export function openPhoto(photo, list = [photo]) {
         })())]
           : p.layer_id && layerById(p.layer_id) ? [h("dt", {}, "Laag"), h("dd", { style: layerStyle(p.layer_id) },
             h("span", { class: "swatch-dot" }), " " + layerById(p.layer_id).name)] : null,
+        edit ? [h("dt", {}, "Tijdlijn"), h("dd", {}, h("label", { class: "check" },
+          h("input", {
+            type: "checkbox", name: "on_timeline", checked: Boolean(p.on_timeline),
+            onchange: (e) => run(async () => { await api.updatePhoto(p.id, { on_timeline: e.target.checked }); await ctx.reload(); render(); },
+              e.target.checked ? "Op de tijdlijn gezet" : "Van de tijdlijn gehaald"),
+          }), " Op tijdlijn"))]
+          : !ctx.readonly && p.on_timeline ? [h("dt", {}, "Tijdlijn"), h("dd", {}, "Op de tijdlijn")] : null,
         h("dt", {}, "Locatie"),
         h("dd", {}, f && p.x != null
           ? h("button", { class: "link", type: "button", onclick: () => { ui.highlight = p.id; ui.showPhotos = true; ui.hiddenLayers.delete(p.layer_id || "none:" + f.id); closeModals(); go(f.id); } }, "Toon op " + f.name)

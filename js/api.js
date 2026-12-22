@@ -124,6 +124,10 @@ export async function deleteProject(bundle) {
   check(await sb.from("projects").delete().eq("id", bundle.project.id));
 }
 
+export async function setTimelineToken(projectId, token) {
+  return check(await sb.from("projects").update({ timeline_token: token }).eq("id", projectId).select().single());
+}
+
 export async function setShareToken(projectId, token) {
   return updateProject(projectId, { share_token: token });
 }
@@ -170,6 +174,24 @@ export async function loadShared(token) {
   if (rpc.error) throw new Error("De deellink kon niet worden geladen. Probeer het later opnieuw.");
   if (!rpc.data) throw new Error("Link niet gevonden of ingetrokken");
   return { comments: [], rooms: [], layers: [], ...rpc.data, urls: {}, imagesUnavailable: true };
+}
+
+/** Tijdlijn via de tijdlijnlink: projectnaam en de foto's die op de tijdlijn staan. */
+export async function loadTimeline(token) {
+  const { data, error } = await sb.functions.invoke("shared-project", { body: { token, kind: "timeline" } });
+  if (!error && data && !data.error) return { photos: [], ...data };
+
+  let info = data;
+  try { info = info || (await error?.context?.json?.()); } catch { /* geen JSON */ }
+  const status = error?.context?.status;
+  if (status === 404 || /niet gevonden/i.test(info?.error || "")) {
+    throw new Error("Deze tijdlijn bestaat niet (meer). Vraag de eigenaar om een nieuwe link.");
+  }
+  console.warn("Tijdlijn-functie mislukt:", status, info || error);
+  const rpc = await sb.rpc("get_shared_timeline", { p_token: token });
+  if (rpc.error) throw new Error("De tijdlijn kon niet worden geladen. Probeer het later opnieuw.");
+  if (!rpc.data) throw new Error("Deze tijdlijn bestaat niet (meer). Vraag de eigenaar om een nieuwe link.");
+  return { photos: [], ...rpc.data, urls: {}, imagesUnavailable: true };
 }
 
 // --- Plattegronden ----------------------------------------------------------
