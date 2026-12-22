@@ -367,3 +367,23 @@ dialog::backdrop { background: rgba(20,20,20,.55); }
 .swatch input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: 3px; }
 .checks { border: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .layers-aside, .rooms-aside { margin-bottom: 4px; }
+
+/* Foto's selecteren en aan een laag toewijzen */
+.selection-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0 0 12px;
+  padding: 10px 14px; background: #eef3ef; border: 1px solid #c9d8cd; border-radius: var(--radius);
+}
+.selection-bar select { max-width: 260px; }
+.photo-tile.selecting img { transition: opacity .12s; }
+.photo-tile.selecting:not(.picked) img { opacity: .8; }
+.photo-tile.picked { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary); }
+.photo-tile .pick {
+  position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; border-radius: 50%;
+  display: grid; place-items: center; font-weight: 700; font-size: 14px;
+  background: rgba(255, 255, 255, .9); border: 2px solid var(--primary); color: #fff;
+}
+.photo-tile.picked .pick { background: var(--primary); }
+.tag.layer-tag { display: inline-flex; align-items: center; gap: 4px; background: #fff; }
+.tag.layer-tag .swatch-dot { width: 9px; height: 9px; }
+.small-select.wide { max-width: 100%; }
+.btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }

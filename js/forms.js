@@ -1,7 +1,7 @@
 // Formulieren voor projecten, plattegronden, details, foto's en delen.
 import { h, clear, modal, formModal, field, select, toast } from "./dom.js";
 import * as api from "./api.js";
-import { PHASES, KINDS } from "./constants.js";
+import { PHASES } from "./constants.js";
 import { isPdf, openPdf, renderPdfPage, imageToCanvas, scaleCanvas, cropCanvas, toBlob, readExifDate } from "./files.js";
 
 const FLOOR_ACCEPT = ".pdf,application/pdf,image/png,image/jpeg,image/webp";
@@ -289,8 +289,7 @@ export function photoUploadForm(bundle, preset = {}, onDone) {
       list,
       h("div", { class: "grid-2" },
         field("Bouwfase", select("phase", PHASES, preset.phase || "algemeen")),
-        field("Soort foto", select("kind", KINDS, preset.kind || "overzicht"))),
-      field("Detail (optioneel)", select("detail_id", detailOptions(bundle), preset.detail_id || "")),
+        field("Detail (optioneel)", select("detail_id", detailOptions(bundle), preset.detail_id || ""))),
       placementFields(bundle, preset),
       field("Bijschrift (optioneel)", h("input", { name: "caption", maxlength: "300" }), "Geldt voor alle gekozen foto's; per foto aan te passen."),
       h("small", { class: "field-hint" }, "De locatie op de plattegrond wijs je daarna per foto aan."),
@@ -300,7 +299,6 @@ export function photoUploadForm(bundle, preset = {}, onDone) {
       if (!chosen.length) throw new Error("Kies een of meer foto's.");
       const base = {
         phase: fd.get("phase"),
-        kind: fd.get("kind"),
         detail_id: fd.get("detail_id") || null,
         caption: String(fd.get("caption") || "").trim(),
         ...photoPlacement(bundle, fd, null),
@@ -340,10 +338,8 @@ export function photoEditForm(bundle, photo, onDone, autoRoom = null) {
       field("Bijschrift", h("input", { name: "caption", maxlength: "300", value: photo.caption || "" })),
       h("div", { class: "grid-2" },
         field("Bouwfase", select("phase", PHASES, photo.phase)),
-        field("Soort foto", select("kind", KINDS, photo.kind))),
-      h("div", { class: "grid-2" },
-        field("Detail", select("detail_id", detailOptions(bundle), photo.detail_id || "")),
         field("Datum", h("input", { type: "date", name: "taken_at", value: photo.taken_at || "" }))),
+      field("Detail", select("detail_id", detailOptions(bundle), photo.detail_id || "")),
       placementFields(bundle, photo, autoRoom),
       h("small", { class: "field-hint" }, positioned
         ? "De ruimte volgt automatisch uit de locatie op de plattegrond; kies er alleen een als dat niet klopt."
@@ -353,7 +349,6 @@ export function photoEditForm(bundle, photo, onDone, autoRoom = null) {
       const row = await api.updatePhoto(photo.id, {
         caption: String(fd.get("caption") || "").trim(),
         phase: fd.get("phase"),
-        kind: fd.get("kind"),
         detail_id: fd.get("detail_id") || null,
         taken_at: fd.get("taken_at") || null,
         ...(bundle.rooms?.length || bundle.layers?.length ? photoPlacement(bundle, fd, positioned) : {}),

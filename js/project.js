@@ -4,7 +4,7 @@ import * as api from "./api.js";
 import * as forms from "./forms.js";
 import * as measure from "./measure.js";
 import * as rooms from "./rooms.js";
-import { PHASES, KINDS, label } from "./constants.js";
+import { PHASES, label } from "./constants.js";
 
 const ui = {
   beheer: false,
@@ -17,11 +17,13 @@ const ui = {
   showRooms: true,
   hiddenLayers: new Set(), // laag-id's (of "none:<plattegrond-id>") die verborgen zijn op de plattegrond
   activeLayer: {},         // plattegrond-id -> laag-id voor nieuwe plaatsingen
-  filter: { phase: "", kind: "", detail: "", floor: "", room: "", layer: "" },
+  filter: { phase: "", detail: "", floor: "", room: "", layer: "" },
+  selecting: false,       // foto's selecteren in de tab Foto's
+  selected: new Set(),
   detailFilter: { room: "", layer: "" },
   projectId: null,
 };
-const emptyFilter = () => ({ phase: "", kind: "", detail: "", floor: "", room: "", layer: "" });
+const emptyFilter = () => ({ phase: "", detail: "", floor: "", room: "", layer: "" });
 
 let ctx; // { root, bundle, readonly, tab, base, reload, go }
 
@@ -38,9 +40,12 @@ export function renderProject(c) {
     ui.detailFilter = { room: "", layer: "" };
     ui.hiddenLayers = new Set();
     ui.activeLayer = {};
+    ui.selecting = false;
+    ui.selected = new Set();
     rooms.stopDraw();
   }
   if (c.readonly) ui.beheer = false;
+  if (!ui.beheer) ui.selecting = false;
   ctx = c;
   draw();
 }
@@ -734,7 +739,6 @@ function filteredPhotos() {
   const f = ui.filter;
   return photosSorted(ctx.bundle.photos.filter((p) =>
     (!f.phase || p.phase === f.phase) &&
-    (!f.kind || p.kind === f.kind) &&
     (!f.detail || (f.detail === "-" ? !p.detail_id : p.detail_id === f.detail)) &&
     (!f.floor || (f.floor === "-" ? p.x == null : p.floor_id === f.floor)) &&
     (!f.room || (f.room === "-" ? !photoRoom(p) : photoRoom(p)?.id === f.room)) &&
@@ -753,32 +757,110 @@ function photosView() {
   return h("section", { class: "section" },
     h("div", { class: "toolbar" },
       h("h2", {}, "Foto's"),
-      isEdit() ? h("button", {
-        class: "btn primary", type: "button",
-        onclick: () => forms.photoUploadForm(ctx.bundle, {}, ctx.reload),
-      }, "+ Foto's uploaden") : null),
+      isEdit() ? h("div", { class: "row-wrap" },
+        ctx.bundle.photos.length ? h("button", {
+          class: "btn" + (ui.selecting ? " active" : ""), type: "button",
+          onclick: () => { ui.selecting = !ui.selecting; ui.selected = new Set(); draw(); },
+        }, ui.selecting ? "Selecteren stoppen" : "Selecteren") : null,
+        h("button", {
+          class: "btn primary", type: "button",
+          onclick: () => forms.photoUploadForm(ctx.bundle, {}, ctx.reload),
+        }, "+ Foto's uploaden")) : null),
+    isEdit() && ui.selecting ? selectionBar(list) : null,
     h("div", { class: "filters" },
       filterSel("phase", [["", "Alle bouwfasen"], ...PHASES]),
-      filterSel("kind", [["", "Alle soorten"], ...KINDS]),
       filterSel("detail", [["", "Alle details"], ["-", "Zonder detail"], ...detailsSorted().map((d) => [d.id, `${d.number}. ${d.title}`])]),
       filterSel("floor", [["", "Alle plattegronden"], ["-", "Zonder locatie"], ...floorsSorted().map((f) => [f.id, f.name])]),
       allRooms().length ? filterSel("room", roomFilterOptions()) : null,
       allLayers().length ? filterSel("layer", layerFilterOptions()) : null,
       anyFilter ? h("button", { class: "btn small", type: "button", onclick: () => { ui.filter = emptyFilter(); draw(); } }, "Filters wissen") : null,
       h("span", { class: "meta" }, `${list.length} van ${ctx.bundle.photos.length}`)),
-    list.length ? photoGrid(list)
+    list.length ? photoGrid(list, isEdit() && ui.selecting)
       : h("p", { class: "hint" }, ctx.bundle.photos.length ? "Geen foto's met deze filters."
         : isEdit() ? "Nog geen foto's. Upload ze met \"+ Foto's uploaden\"." : "Nog geen foto's."));
 }
 
-function photoGrid(list) {
-  return h("div", { class: "photo-grid" }, list.map((p) =>
-    h("button", { class: "photo-tile", type: "button", onclick: () => openPhoto(p, list), title: p.caption || "" },
+function photoGrid(list, selecting = false) {
+  return h("div", { class: "photo-grid" }, list.map((p) => {
+    const layer = p.layer_id && layerById(p.layer_id);
+    const picked = selecting && ui.selected.has(p.id);
+    return h("button", {
+      class: "photo-tile" + (selecting ? " selecting" : "") + (picked ? " picked" : ""), type: "button",
+      title: p.caption || "", "aria-pressed": selecting ? String(picked) : null,
+      onclick: () => {
+        if (!selecting) return openPhoto(p, list);
+        if (ui.selected.has(p.id)) ui.selected.delete(p.id); else ui.selected.add(p.id);
+        draw();
+      },
+    },
       h("img", { src: url(p.thumb_path) || url(p.image_path), alt: p.caption || "Foto", loading: "lazy" }),
+      selecting ? h("span", { class: "pick", "aria-hidden": "true" }, picked ? "✓" : "") : null,
       h("span", { class: "tags" },
         h("span", { class: "tag phase-" + p.phase }, label(PHASES, p.phase)),
-        h("span", { class: "tag" }, label(KINDS, p.kind)),
-        p.detail_id && detailById(p.detail_id) ? h("span", { class: "tag num-tag" }, String(detailById(p.detail_id).number)) : null))));
+        layer ? h("span", { class: "tag layer-tag", style: layerStyle(layer.id) }, h("span", { class: "swatch-dot" }), layer.name) : null,
+        p.detail_id && detailById(p.detail_id) ? h("span", { class: "tag num-tag" }, String(detailById(p.detail_id).number)) : null));
+  }));
+}
+
+/**
+ * Velden om een foto in een laag te zetten, of een foutmelding als dat niet kan.
+ * Een laag hoort bij een plattegrond: een foto met een locatie kan alleen in een laag van die plattegrond.
+ */
+function layerAssignment(p, layer) {
+  if (!layer) return { fields: { layer_id: null } };
+  const floorName = (id) => floorById(id)?.name || "?";
+  if (p.x != null && p.floor_id !== layer.floor_id) return { error: `staat op ${floorName(p.floor_id)}` };
+  const room = p.room_id && roomById(p.room_id);
+  if (p.x == null && room && room.floor_id !== layer.floor_id) return { error: `hoort bij ruimte ${room.name} op ${floorName(room.floor_id)}` };
+  return { fields: p.x != null ? { layer_id: layer.id } : { floor_id: layer.floor_id, layer_id: layer.id } };
+}
+
+async function assignLayer(photos, layerId) {
+  const layer = layerId ? layerById(layerId) : null;
+  const skipped = [];
+  let done = 0;
+  for (const p of photos) {
+    const r = layerAssignment(p, layer);
+    if (r.error) { skipped.push(`${p.caption || "Foto"} ${r.error}`); continue; }
+    await api.updatePhoto(p.id, r.fields);
+    done++;
+  }
+  await ctx.reload();
+  return { done, skipped };
+}
+
+/** Grouped laagkeuze: per plattegrond, met "Geen laag". */
+function layerOptions(first = ["", "Geen laag"]) {
+  return [first, ...floorsSorted().map((f) => ({ group: f.name, options: layersOf(f.id).map((l) => [l.id, l.name]) }))];
+}
+
+function selectionBar(list) {
+  const visible = new Set(list.map((p) => p.id));
+  for (const id of ui.selected) if (!ctx.bundle.photos.some((p) => p.id === id)) ui.selected.delete(id);
+  const n = ui.selected.size;
+  const chosen = () => ctx.bundle.photos.filter((p) => ui.selected.has(p.id));
+  const sel = select("bulk_layer", layerOptions(["", "— Kies een laag —"]), "", { "aria-label": "Laag voor geselecteerde foto's" });
+  sel.append(h("option", { value: "-" }, "Uit laag halen"));
+  return h("div", { class: "selection-bar" },
+    h("strong", {}, n ? `${n} geselecteerd` : "Klik foto's aan om ze te selecteren"),
+    h("button", { class: "link", type: "button", onclick: () => { for (const id of visible) ui.selected.add(id); draw(); } }, `Alles (${list.length})`),
+    n ? h("button", { class: "link", type: "button", onclick: () => { ui.selected.clear(); draw(); } }, "Niets") : null,
+    allLayers().length ? h("span", { class: "row-wrap" }, sel, h("button", {
+      class: "btn small primary", type: "button", disabled: !n,
+      onclick: () => {
+        if (!sel.value) return toast("Kies eerst een laag.", "error");
+        run(async () => {
+          const { done, skipped } = await assignLayer(chosen(), sel.value === "-" ? null : sel.value);
+          ui.selected.clear();
+          draw();
+          if (skipped.length) {
+            toast(`${done} foto${done === 1 ? "" : "'s"} bijgewerkt. ${skipped.length} overgeslagen omdat de laag op een andere plattegrond ligt:\n` + skipped.join("\n"), "error");
+          } else {
+            toast(sel.value === "-" ? `${done} foto${done === 1 ? "" : "'s"} uit de laag gehaald` : `${done} foto${done === 1 ? "" : "'s"} in laag "${layerById(sel.value)?.name}" gezet`, "ok");
+          }
+        });
+      },
+    }, "Toewijzen")) : h("span", { class: "hint" }, "Maak eerst een laag aan op een plattegrond (Beheer → Lagen → + Laag)."));
 }
 
 export function openPhoto(photo, list = [photo]) {
@@ -807,7 +889,6 @@ export function openPhoto(photo, list = [photo]) {
         list.length > 1 ? h("button", { class: "nav next", type: "button", "aria-label": "Volgende", onclick: () => step(1) }, "›") : null),
       h("div", { class: "chips" },
         h("span", { class: "tag phase-" + p.phase }, label(PHASES, p.phase)),
-        h("span", { class: "tag" }, label(KINDS, p.kind)),
         p.taken_at ? h("span", { class: "tag light" }, formatDate(p.taken_at)) : null,
         list.length > 1 ? h("span", { class: "meta" }, `${index + 1} / ${list.length}`) : null),
       h("dl", { class: "facts" },
@@ -815,8 +896,19 @@ export function openPhoto(photo, list = [photo]) {
         h("dd", {}, d ? h("button", { class: "link", type: "button", onclick: () => openDetail(d) }, `${d.number}. ${d.title}`) : "—"),
         allRooms().length ? [h("dt", {}, "Ruimte"), h("dd", {}, photoRoom(p)
           ? h("button", { class: "link", type: "button", onclick: () => openRoom(photoRoom(p)) }, photoRoom(p).name) : "—")] : null,
-        p.layer_id && layerById(p.layer_id) ? [h("dt", {}, "Laag"), h("dd", { style: layerStyle(p.layer_id) },
-          h("span", { class: "swatch-dot" }), " " + layerById(p.layer_id).name)] : null,
+        edit && allLayers().length ? [h("dt", {}, "Laag"), h("dd", {}, (() => {
+          const sel = select("photo_layer", layerOptions(), p.layer_id || "", { "aria-label": "Laag van deze foto", class: "small-select wide" });
+          sel.addEventListener("change", () => run(async () => {
+            const r = layerAssignment(p, sel.value ? layerById(sel.value) : null);
+            if (r.error) { sel.value = p.layer_id || ""; throw new Error(`Deze foto ${r.error}. Kies een laag op die plattegrond of wis eerst de locatie.`); }
+            await api.updatePhoto(p.id, r.fields);
+            await ctx.reload();
+            render();
+          }, "Laag aangepast"));
+          return sel;
+        })())]
+          : p.layer_id && layerById(p.layer_id) ? [h("dt", {}, "Laag"), h("dd", { style: layerStyle(p.layer_id) },
+            h("span", { class: "swatch-dot" }), " " + layerById(p.layer_id).name)] : null,
         h("dt", {}, "Locatie"),
         h("dd", {}, f && p.x != null
           ? h("button", { class: "link", type: "button", onclick: () => { ui.highlight = p.id; ui.showPhotos = true; ui.hiddenLayers.delete(p.layer_id || "none:" + f.id); closeModals(); go(f.id); } }, "Toon op " + f.name)

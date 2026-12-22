@@ -201,26 +201,25 @@ try {
   await page.getByRole("button", { name: "+ Foto's uploaden" }).click();
   await dialog().locator("input[type=file]").setInputFiles(["foto1.jpg", "foto2.jpg", "foto3.jpg"].map((f) => path.join(FIX, f)));
   await dialog().locator("select[name=phase]").selectOption("ruwbouw");
-  await dialog().locator("select[name=kind]").selectOption("detail");
+  assert(await dialog().locator("select[name=kind]").count() === 0, "geen soort meer bij uploaden");
   await dialog().locator("select[name=detail_id]").selectOption({ label: "1. Houten vloer op strijkbalk" });
   await dialog().getByRole("button", { name: "Uploaden" }).click();
   await page.waitForFunction(() => document.querySelectorAll(".photo-tile").length === 3, null, { timeout: 15000 });
-  const photos = await page.evaluate(() => window.__MOCK_DB__.photos.map((p) => [p.phase, p.kind, p.taken_at, !!p.thumb_path]));
-  assert(photos.every((p) => p[0] === "ruwbouw" && p[1] === "detail" && p[3]), "fase/soort/thumb");
-  assert(photos.some((p) => p[2] === "2026-03-14") && photos.some((p) => p[2] === "2026-05-02"), "EXIF-datum " + JSON.stringify(photos));
+  const photos = await page.evaluate(() => window.__MOCK_DB__.photos.map((p) => [p.phase, p.taken_at, !!p.thumb_path]));
+  assert(photos.every((p) => p[0] === "ruwbouw" && p[2]), "fase/thumb");
+  assert(photos.some((p) => p[1] === "2026-03-14") && photos.some((p) => p[1] === "2026-05-02"), "EXIF-datum " + JSON.stringify(photos));
   const sizes = await page.evaluate(async () => { const out = []; for (const [k, b] of window.__MOCK_FILES__) if (k.includes("/photos/")) { const bmp = await createImageBitmap(b); out.push(Math.max(bmp.width, bmp.height)); } return out; });
   assert(sizes.every((s) => s <= 2000) && sizes.includes(480), "verkleind " + sizes);
-  ok("3 foto's geüpload met fase, soort, detail, EXIF-datum en verkleining");
+  ok("3 foto's geüpload met fase, detail, EXIF-datum en verkleining");
 
   // Foto bewerken: fase en soort
   await page.locator(".photo-tile").first().click();
   await dialog().getByRole("button", { name: "Bewerken" }).click();
   await dialog().locator("input[name=caption]").fill("Oplegging strijkbalk");
   await dialog().locator("select[name=phase]").selectOption("sloopfase");
-  await dialog().locator("select[name=kind]").selectOption("overzicht");
   await dialog().getByRole("button", { name: "Opslaan" }).click();
   await dialog().getByRole("heading", { name: "Oplegging strijkbalk" }).waitFor();
-  ok("foto bewerkt (bijschrift, fase, soort)");
+  ok("foto bewerkt (bijschrift, fase)");
 
   // Locatie aanwijzen
   await dialog().getByRole("button", { name: "Locatie aanwijzen" }).click();
@@ -238,11 +237,12 @@ try {
   await page.locator("select[name=floor]").selectOption("-");
   assert(await page.locator(".photo-tile").count() === 0, "filter zonder locatie + sloop");
   await page.getByRole("button", { name: "Filters wissen" }).click();
-  await page.locator("select[name=kind]").selectOption("detail");
-  assert(await page.locator(".photo-tile").count() === 2, "filter soort detail");
+  assert(await page.locator("select[name=kind]").count() === 0, "geen soortfilter meer");
+  await page.locator("select[name=detail]").selectOption("-");
+  assert(await page.locator(".photo-tile").count() === 0, "filter zonder detail");
   await page.getByRole("button", { name: "Filters wissen" }).click();
   await shot("06-fotos");
-  ok("filters op fase, soort en locatie");
+  ok("filters op fase, detail en locatie");
 
   // Fotoviewer: vorige/volgende, link naar plattegrond
   await page.locator(".photo-tile").nth(1).click();
@@ -400,6 +400,41 @@ try {
   await dialog().getByRole("heading", { name: "Keuken en bijkeuken" }).waitFor();
   await dialog().getByRole("button", { name: "Sluiten" }).click();
   ok("ruimtevenster met details en foto's; ruimte hernoemd");
+
+  // Meerdere foto's tegelijk aan een laag toewijzen
+  const layerId = (name, floor) => page.evaluate(([n, f]) => {
+    const db = window.__MOCK_DB__;
+    return db.layers.find((l) => l.name === n && db.floors.find((x) => x.id === l.floor_id).name === f).id;
+  }, [name, floor]);
+  const photoLayers = () => page.evaluate(() => window.__MOCK_DB__.photos.map((p) => window.__MOCK_DB__.layers.find((l) => l.id === p.layer_id)?.name || "-").sort().join(","));
+  await page.getByRole("tab", { name: /Foto's/ }).click();
+  await page.getByRole("button", { name: "Selecteren", exact: true }).click();
+  await page.locator(".selection-bar").getByRole("button", { name: "Alles (3)" }).click();
+  await page.locator(".selection-bar", { hasText: "3 geselecteerd" }).waitFor();
+  await page.locator("select[name=bulk_layer]").selectOption(await layerId("Ideeën", "Begane grond"));
+  await page.locator(".selection-bar").getByRole("button", { name: "Toewijzen" }).click();
+  await page.getByText("3 foto's in laag \"Ideeën\" gezet").waitFor();
+  assert(await photoLayers() === "Ideeën,Ideeën,Ideeën", "alle in Ideeën: " + await photoLayers());
+  assert(await page.locator(".photo-tile .layer-tag", { hasText: "Ideeën" }).count() === 3, "laaglabel op tegels");
+  await shot("06b-selecteren");
+  // Laag op een andere plattegrond: foto's op de begane grond worden overgeslagen
+  await page.locator(".photo-tile").first().click();
+  await page.locator("select[name=bulk_layer]").selectOption(await layerId("Technische details", "1e verdieping"));
+  await page.locator(".selection-bar").getByRole("button", { name: "Toewijzen" }).click();
+  await page.getByText("overgeslagen omdat de laag op een andere plattegrond ligt").waitFor();
+  await page.getByRole("button", { name: "Selecteren stoppen" }).click();
+  ok("foto's in bulk aan een laag toegewezen; foto's op een andere plattegrond overgeslagen");
+
+  // Laag van één foto wijzigen in de fotoviewer
+  await page.locator("select[name=layer]").selectOption({ label: "Ideeën" });
+  const n0 = await page.locator(".photo-tile").count();
+  await page.locator(".photo-tile").first().click();
+  await dialog().locator("select[name=photo_layer]").selectOption(await layerId("Technische details", "Begane grond"));
+  await page.waitForFunction(() => window.__MOCK_DB__.photos.some((p) => window.__MOCK_DB__.layers.find((l) => l.id === p.layer_id)?.name === "Technische details"));
+  await dialog().getByRole("button", { name: "Sluiten" }).click();
+  await page.waitForFunction((n) => document.querySelectorAll(".photo-tile").length === n - 1, n0);
+  await page.getByRole("button", { name: "Filters wissen" }).click();
+  ok("laag van een foto gewijzigd in de fotoviewer");
 
   // Delen
   await page.getByRole("button", { name: "Delen" }).click();
