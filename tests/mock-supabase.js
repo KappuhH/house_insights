@@ -4,7 +4,7 @@
   const uid = () => crypto.randomUUID();
   const now = () => new Date().toISOString();
   const delay = (v) => new Promise((r) => setTimeout(() => r(v), 5));
-  const db = { projects: [], floors: [], details: [], detail_markers: [], photos: [], comments: [] };
+  const db = { projects: [], floors: [], details: [], detail_markers: [], photos: [], comments: [], rooms: [], layers: [] };
   const files = new Map();
   const objectUrls = new Map();
   const users = new Map();
@@ -19,20 +19,30 @@
     comments: () => ({ author_name: "Gast", is_guest: true, resolved_at: null }),
     floors: () => ({ sort_order: 0, width: null, height: null, scale_x1: null, scale_y1: null, scale_x2: null, scale_y2: null, scale_m: null }),
     details: () => ({ description: "", image_path: null, pdf_path: null }),
-    detail_markers: () => ({}),
-    photos: () => ({ caption: "", phase: "algemeen", kind: "overzicht", detail_id: null, floor_id: null, x: null, y: null, thumb_path: null, taken_at: null }),
+    detail_markers: () => ({ layer_id: null }),
+    rooms: () => ({}),
+    layers: () => ({ color: "#2f5a41", sort_order: 0 }),
+    photos: () => ({ room_id: null, layer_id: null, caption: "", phase: "algemeen", kind: "overzicht", detail_id: null, floor_id: null, x: null, y: null, thumb_path: null, taken_at: null }),
   };
   const ownProject = (pid) => db.projects.some((p) => p.id === pid && p.owner_id === session?.user.id);
   const visible = (table, r) => (table === "projects" ? r.owner_id === session?.user.id : ownProject(r.project_id));
 
   function cascade(table, row) {
     if (table === "projects") {
-      for (const t of ["floors", "details", "detail_markers", "photos", "comments"]) db[t] = db[t].filter((r) => r.project_id !== row.id);
+      for (const t of ["floors", "details", "detail_markers", "photos", "comments", "rooms", "layers"]) db[t] = db[t].filter((r) => r.project_id !== row.id);
     }
     if (table === "floors") {
       db.detail_markers = db.detail_markers.filter((m) => m.floor_id !== row.id);
       db.comments = db.comments.filter((c) => c.floor_id !== row.id);
-      for (const p of db.photos) if (p.floor_id === row.id) Object.assign(p, { floor_id: null, x: null, y: null });
+      db.rooms = db.rooms.filter((r) => r.floor_id !== row.id);
+      db.layers = db.layers.filter((r) => r.floor_id !== row.id);
+      for (const p of db.photos) if (p.floor_id === row.id) Object.assign(p, { floor_id: null, x: null, y: null, room_id: null, layer_id: null });
+    }
+    if (table === "layers") {
+      for (const m of [...db.detail_markers, ...db.photos]) if (m.layer_id === row.id) m.layer_id = null;
+    }
+    if (table === "rooms") {
+      for (const p of db.photos) if (p.room_id === row.id) p.room_id = null;
     }
     if (table === "details") {
       db.detail_markers = db.detail_markers.filter((m) => m.detail_id !== row.id);
@@ -40,7 +50,16 @@
     }
   }
 
-  function validate(table, r) {
+  function validate(table, r, prev) {
+    if (table === "photos" && prev && prev.floor_id !== r.floor_id) {
+      if (r.room_id === prev.room_id) r.room_id = null;
+      if (r.layer_id === prev.layer_id) r.layer_id = null;
+    }
+    if (table === "photos" && !r.floor_id) { r.room_id = null; r.layer_id = null; }
+    for (const [col, t] of [["layer_id", "layers"], ["room_id", "rooms"]]) {
+      if (r[col] && !db[t].some((x) => x.id === r[col] && x.floor_id === r.floor_id)) return `insert or update violates foreign key constraint (${col})`;
+    }
+    if (table === "rooms" && !(Array.isArray(r.points) && r.points.length >= 3)) return "check constraint rooms points";
     if (!session) return "permission denied";
     if (table === "projects" && r.owner_id !== session.user.id) return "new row violates row-level security policy";
     if (table !== "projects" && !ownProject(r.project_id)) return "new row violates row-level security policy";
@@ -72,7 +91,7 @@
         rows = [];
         for (const v of [].concat(this.payload)) {
           let r = this.op === "upsert" ? db[t].find((x) => this.conflict.every((c) => x[c] === v[c])) : null;
-          if (r) { const next = { ...r, ...v }; const e = validate(t, next); if (e) return { data: null, error: { message: e } }; Object.assign(r, next); }
+          if (r) { const next = { ...r, ...v }; const e = validate(t, next, r); if (e) return { data: null, error: { message: e } }; Object.assign(r, next); }
           else {
             r = { id: uid(), created_at: now(), ...defaults[t](), ...v };
             const e = validate(t, r);
@@ -83,7 +102,7 @@
         }
       } else if (this.op === "update") {
         rows = match();
-        for (const r of rows) { const next = { ...r, ...this.payload }; const e = validate(t, next); if (e) return { data: null, error: { message: e } }; Object.assign(r, next); }
+        for (const r of rows) { const next = { ...r, ...this.payload }; const e = validate(t, next, r); if (e) return { data: null, error: { message: e } }; Object.assign(r, next); }
       } else if (this.op === "delete") {
         rows = match();
         for (const r of rows) cascade(t, r);
@@ -110,6 +129,7 @@
     const of = (t) => db[t].filter((r) => r.project_id === project.id).map(strip);
     return { project: { id: project.id, name: project.name, description: project.description, share_comments: project.share_comments },
       floors: of("floors"), details: of("details"), markers: of("detail_markers"), photos: of("photos"),
+      rooms: of("rooms"), layers: of("layers"),
       comments: of("comments").filter((c) => !c.resolved_at) };
   }
 

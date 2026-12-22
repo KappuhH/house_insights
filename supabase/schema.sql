@@ -108,6 +108,51 @@ create table if not exists public.comments (
 );
 create index if not exists comments_project_idx on public.comments (project_id, created_at);
 
+-- Ruimtes: een veelhoek op een plattegrond (punten in % van breedte/hoogte), bijvoorbeeld "Keuken".
+create table if not exists public.rooms (
+  id          uuid primary key default gen_random_uuid(),
+  project_id  uuid not null references public.projects (id) on delete cascade,
+  floor_id    uuid not null,
+  name        text not null check (length(btrim(name)) between 1 and 80),
+  points      jsonb not null,
+  created_at  timestamptz not null default now(),
+  unique (id, floor_id),
+  check (jsonb_typeof(points) = 'array' and jsonb_array_length(points) between 3 and 200),
+  foreign key (floor_id, project_id) references public.floors (id, project_id) on delete cascade
+);
+create index if not exists rooms_project_idx on public.rooms (project_id);
+
+-- Lagen per plattegrond, bijvoorbeeld "Technische details" of "Ideeën". Bolletjes en foto's kunnen in een laag.
+create table if not exists public.layers (
+  id          uuid primary key default gen_random_uuid(),
+  project_id  uuid not null references public.projects (id) on delete cascade,
+  floor_id    uuid not null,
+  name        text not null check (length(btrim(name)) between 1 and 60),
+  color       text not null default '#2f5a41' check (color ~ '^#[0-9a-fA-F]{6}$'),
+  sort_order  integer not null default 0,
+  created_at  timestamptz not null default now(),
+  unique (id, floor_id),
+  foreign key (floor_id, project_id) references public.floors (id, project_id) on delete cascade
+);
+create index if not exists layers_project_idx on public.layers (project_id);
+
+-- Koppelingen aan een laag of ruimte; die moet op dezelfde plattegrond liggen.
+alter table public.detail_markers add column if not exists layer_id uuid;
+alter table public.photos add column if not exists layer_id uuid;
+alter table public.photos add column if not exists room_id uuid;
+do $$ begin
+  alter table public.detail_markers add constraint detail_markers_layer_fk
+    foreign key (layer_id, floor_id) references public.layers (id, floor_id) on delete set null (layer_id);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table public.photos add constraint photos_layer_fk
+    foreign key (layer_id, floor_id) references public.layers (id, floor_id) on delete set null (layer_id);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table public.photos add constraint photos_room_fk
+    foreign key (room_id, floor_id) references public.rooms (id, floor_id) on delete set null (room_id);
+exception when duplicate_object then null; end $$;
+
 -- Als de plattegrond van een foto wordt verwijderd, vervalt ook de positie.
 create or replace function public.photos_clear_position()
 returns trigger language plpgsql as $$
@@ -115,6 +160,12 @@ begin
   if new.floor_id is null then
     new.x := null;
     new.y := null;
+    new.room_id := null;
+    new.layer_id := null;
+  elsif tg_op = 'UPDATE' and new.floor_id is distinct from old.floor_id then
+    -- Naar een andere plattegrond verplaatst: ruimte en laag van de oude plattegrond vervallen.
+    if new.room_id is not distinct from old.room_id then new.room_id := null; end if;
+    if new.layer_id is not distinct from old.layer_id then new.layer_id := null; end if;
   end if;
   return new;
 end $$;
@@ -166,14 +217,16 @@ alter table public.details        enable row level security;
 alter table public.detail_markers enable row level security;
 alter table public.photos         enable row level security;
 alter table public.comments       enable row level security;
+alter table public.rooms          enable row level security;
+alter table public.layers         enable row level security;
 
-revoke all on public.projects, public.floors, public.details, public.detail_markers, public.photos, public.comments from anon;
+revoke all on public.projects, public.floors, public.details, public.detail_markers, public.photos, public.comments, public.rooms, public.layers from anon;
 grant select, insert, update, delete
-  on public.projects, public.floors, public.details, public.detail_markers, public.photos, public.comments
+  on public.projects, public.floors, public.details, public.detail_markers, public.photos, public.comments, public.rooms, public.layers
   to authenticated;
 -- De Edge Function "shared-project" leest als service_role (voor deellinks).
 grant select
-  on public.projects, public.floors, public.details, public.detail_markers, public.photos, public.comments
+  on public.projects, public.floors, public.details, public.detail_markers, public.photos, public.comments, public.rooms, public.layers
   to service_role;
 
 drop policy if exists "eigenaar" on public.projects;
@@ -198,6 +251,16 @@ create policy "eigenaar" on public.detail_markers for all to authenticated
 
 drop policy if exists "eigenaar" on public.photos;
 create policy "eigenaar" on public.photos for all to authenticated
+  using (public.is_project_owner(project_id))
+  with check (public.is_project_owner(project_id));
+
+drop policy if exists "eigenaar" on public.rooms;
+create policy "eigenaar" on public.rooms for all to authenticated
+  using (public.is_project_owner(project_id))
+  with check (public.is_project_owner(project_id));
+
+drop policy if exists "eigenaar" on public.layers;
+create policy "eigenaar" on public.layers for all to authenticated
   using (public.is_project_owner(project_id))
   with check (public.is_project_owner(project_id));
 
@@ -255,6 +318,10 @@ language sql stable security definer set search_path = '' as $$
                 from public.detail_markers m where m.project_id = p.id),
     'photos', (select coalesce(jsonb_agg(to_jsonb(ph) - 'project_id'), '[]'::jsonb)
                from public.photos ph where ph.project_id = p.id),
+    'rooms', (select coalesce(jsonb_agg(to_jsonb(r) - 'project_id'), '[]'::jsonb)
+              from public.rooms r where r.project_id = p.id),
+    'layers', (select coalesce(jsonb_agg(to_jsonb(l) - 'project_id'), '[]'::jsonb)
+               from public.layers l where l.project_id = p.id),
     -- Gasten zien alleen open opmerkingen.
     'comments', (select coalesce(jsonb_agg(to_jsonb(c) - 'project_id' order by c.created_at), '[]'::jsonb)
                  from public.comments c where c.project_id = p.id and c.resolved_at is null)

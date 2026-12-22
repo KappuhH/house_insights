@@ -267,6 +267,140 @@ try {
   await dialog().getByRole("button", { name: "Sluiten" }).click();
   ok("detail bewerkt");
 
+  // Ruimtes tekenen
+  await page.getByRole("tab", { name: "Begane grond" }).click();
+  await page.getByRole("button", { name: "+ Ruimte tekenen" }).click();
+  await page.locator(".draw-banner", { hasText: "Ruimte tekenen" }).waitFor();
+  let rb = await page.locator(".plan img").boundingBox();
+  const at = (x, y) => [rb.x + rb.width * x, rb.y + rb.height * y];
+  for (const [x, y] of [[0.2, 0.4], [0.4, 0.4], [0.4, 0.6], [0.2, 0.6]]) await page.mouse.click(...at(x, y));
+  await page.mouse.click(...at(0.2, 0.4)); // eerste punt: sluiten
+  await dialog().locator("input[name=name]").fill("Woonkamer");
+  await dialog().getByRole("button", { name: "Ruimte opslaan" }).click();
+  await page.locator(".room-label", { hasText: "Woonkamer" }).waitFor();
+  await page.getByRole("button", { name: "+ Ruimte tekenen" }).click();
+  await page.evaluate(() => window.scrollTo(0, 300));
+  rb = await page.locator(".plan img").boundingBox();
+  for (const [x, y] of [[0.6, 0.6], [0.8, 0.6], [0.8, 0.8]]) await page.mouse.click(...at(x, y));
+  await page.mouse.dblclick(...at(0.6, 0.8));
+  await dialog().locator("input[name=name]").fill("Keuken");
+  await dialog().getByRole("button", { name: "Ruimte opslaan" }).click();
+  await page.locator(".room-label", { hasText: "Keuken" }).waitFor();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const roomsDb = await page.evaluate(() => window.__MOCK_DB__.rooms.map((r) => [r.name, r.points.length]));
+  assert(JSON.stringify(roomsDb) === '[["Woonkamer",4],["Keuken",4]]', "ruimtes " + JSON.stringify(roomsDb));
+  ok("twee ruimtes getekend (sluiten via eerste punt en via dubbelklik)");
+
+  // Lagen
+  await page.getByRole("button", { name: "+ Laag" }).click();
+  await dialog().locator("input[name=name]").fill("Technische details");
+  await dialog().getByRole("checkbox", { name: "1e verdieping" }).check();
+  await dialog().getByRole("button", { name: "Toevoegen" }).click();
+  await page.locator(".layer-row", { hasText: "Technische details" }).waitFor();
+  await page.getByRole("button", { name: "+ Laag" }).click();
+  await dialog().locator("input[name=name]").fill("Ideeën");
+  await dialog().getByRole("button", { name: "Toevoegen" }).click();
+  await page.locator(".layer-row", { hasText: "Ideeën" }).waitFor();
+  const layersDb = await page.evaluate(() => window.__MOCK_DB__.layers.map((l) => l.name + "@" + window.__MOCK_DB__.floors.find((f) => f.id === l.floor_id).name).sort());
+  assert(JSON.stringify(layersDb) === '["Ideeën@Begane grond","Technische details@1e verdieping","Technische details@Begane grond"]', "lagen " + JSON.stringify(layersDb));
+  const colors = await page.evaluate(() => new Set(window.__MOCK_DB__.layers.filter((l) => l.name !== "Technische details" || true).map((l) => l.color)).size);
+  assert(colors >= 2, "verschillende kleuren");
+  ok("lagen aangemaakt, ook op meerdere plattegronden tegelijk");
+
+  // Detail 2 in laag Technische details (via detailvenster)
+  await page.getByRole("tab", { name: /Details/ }).click();
+  await page.locator(".card", { hasText: "Agepan" }).click();
+  await dialog().locator(".chip", { hasText: "Begane grond · Keuken" }).locator("select").selectOption({ label: "Technische details" });
+  await page.waitForFunction(() => window.__MOCK_DB__.detail_markers.some((m) => m.layer_id));
+  await dialog().getByRole("button", { name: "Sluiten" }).click();
+  ok("bolletje van detail 2 in een laag gezet; ruimte Keuken herkend uit de positie");
+
+  // Nieuwe plaatsing komt in de actieve laag
+  await page.getByRole("tab", { name: "Begane grond" }).click();
+  await page.locator("select[name=active_layer]").selectOption({ label: "Ideeën" });
+  await page.getByRole("button", { name: "+ Nieuw detail en plaatsen" }).click();
+  await dialog().locator("input[name=title]").fill("Idee: houten trap");
+  await dialog().getByRole("button", { name: "Toevoegen" }).click();
+  await page.locator(".banner").waitFor();
+  rb = await page.locator(".plan img").boundingBox();
+  await page.mouse.click(...at(0.3, 0.45));
+  await page.waitForFunction(() => document.querySelectorAll(".marker.detail").length === 3);
+  const ideaLayer = await page.evaluate(() => {
+    const db = window.__MOCK_DB__; const d = db.details.find((x) => x.title.startsWith("Idee"));
+    return db.layers.find((l) => l.id === db.detail_markers.find((m) => m.detail_id === d.id).layer_id)?.name;
+  });
+  assert(ideaLayer === "Ideeën", "actieve laag " + ideaLayer);
+  ok("nieuw geplaatst detail komt in de actieve laag");
+
+  // Lagen aan/uit op de plattegrond
+  await page.locator(".layer-row", { hasText: "Technische details" }).locator("input").uncheck();
+  await page.waitForFunction(() => document.querySelectorAll(".marker.detail").length === 2);
+  await page.locator(".layer-row", { hasText: "Zonder laag" }).locator("input").uncheck();
+  await page.waitForFunction(() => document.querySelectorAll(".marker.detail").length === 1 && !document.querySelector(".marker.photo"));
+  await shot("06a-lagen-ruimtes");
+  await page.getByRole("button", { name: "Alles tonen" }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".marker.detail").length === 3);
+  ok("lagen verbergen en tonen op de plattegrond");
+
+  // Foto zonder locatie aan een ruimte en laag koppelen
+  await page.getByRole("tab", { name: /Foto's/ }).click();
+  await page.locator("select[name=floor]").selectOption("-");
+  await page.locator(".photo-tile").first().click();
+  await dialog().getByRole("button", { name: "Bewerken" }).click();
+  await dialog().locator("select[name=room_id]").selectOption({ label: "Keuken" });
+  await dialog().locator("select[name=layer_id]").selectOption({ label: "Ideeën" });
+  await dialog().getByRole("button", { name: "Opslaan" }).click();
+  await dialog().locator("dd", { hasText: "Keuken" }).waitFor();
+  await dialog().getByRole("button", { name: "Sluiten" }).click();
+  const linked = await page.evaluate(() => window.__MOCK_DB__.photos.filter((p) => p.room_id && p.layer_id && p.floor_id && p.x == null).length);
+  assert(linked === 1, "foto gekoppeld zonder locatie");
+  // Ongeldige combinatie: laag op een andere plattegrond dan de ruimte
+  await page.getByRole("button", { name: "Filters wissen" }).click();
+  await page.locator("select[name=room]").selectOption({ label: "Keuken" });
+  assert(await page.locator(".photo-tile").count() === 1, "filter ruimte Keuken");
+  await page.locator(".photo-tile").first().click();
+  await dialog().getByRole("button", { name: "Bewerken" }).click();
+  const tdOneUp = await page.evaluate(() => window.__MOCK_DB__.layers.find((l) => l.name === "Technische details" && window.__MOCK_DB__.floors.find((f) => f.id === l.floor_id).name === "1e verdieping").id);
+  await dialog().locator("select[name=layer_id]").selectOption(tdOneUp);
+  await dialog().getByRole("button", { name: "Opslaan" }).click();
+  await dialog().locator(".form-error", { hasText: "dezelfde plattegrond" }).waitFor();
+  await dialog().getByRole("button", { name: "Annuleren" }).click();
+  ok("foto zonder locatie gekoppeld aan ruimte en laag; foute combinatie geweigerd");
+
+  // Filters in Foto's en Details
+  await page.locator("select[name=room]").selectOption({ label: "Woonkamer" });
+  assert(await page.locator(".photo-tile").count() === 1, "foto met locatie in Woonkamer");
+  await page.locator("select[name=room]").selectOption("-");
+  assert(await page.locator(".photo-tile").count() === 1, "zonder ruimte: 1");
+  await page.getByRole("button", { name: "Filters wissen" }).click();
+  await page.locator("select[name=layer]").selectOption({ label: "Ideeën" });
+  assert(await page.locator(".photo-tile").count() === 1, "laag Ideeën: 1 foto");
+  await page.getByRole("button", { name: "Filters wissen" }).click();
+  await page.getByRole("tab", { name: /Details/ }).click();
+  await page.getByRole("heading", { name: "Principedetails" }).waitFor();
+  await page.locator("select[name=room]").selectOption({ label: "Keuken" });
+  assert(await page.locator(".card").count() === 1, "detail in Keuken");
+  await page.locator("select[name=room]").selectOption("");
+  await page.locator("select[name=layer]").selectOption({ label: "Technische details" });
+  assert(await page.locator(".card").count() === 1, "laag technische details");
+  await page.locator("select[name=layer]").selectOption({ label: "Ideeën" });
+  await page.locator(".card", { hasText: "Idee: houten trap" }).waitFor();
+  await page.getByRole("button", { name: "Filters wissen" }).click();
+  assert(await page.locator(".card").count() === 3, "alle details");
+  ok("filteren op ruimte en laag in Foto's en Details");
+
+  // Ruimtevenster
+  await page.getByRole("tab", { name: "Begane grond" }).click();
+  await page.locator(".rooms-aside .list-item", { hasText: "Keuken" }).click();
+  await dialog().getByRole("heading", { name: "Keuken" }).waitFor();
+  assert(await dialog().locator(".list-item").count() === 1 && await dialog().locator(".photo-tile").count() === 1, "ruimtevenster");
+  await dialog().getByRole("button", { name: "Hernoemen" }).click();
+  await dialog().locator("input[name=name]").fill("Keuken en bijkeuken");
+  await dialog().getByRole("button", { name: "Opslaan" }).click();
+  await dialog().getByRole("heading", { name: "Keuken en bijkeuken" }).waitFor();
+  await dialog().getByRole("button", { name: "Sluiten" }).click();
+  ok("ruimtevenster met details en foto's; ruimte hernoemd");
+
   // Delen
   await page.getByRole("button", { name: "Delen" }).click();
   await dialog().getByRole("button", { name: "Deellink aanmaken" }).click();
@@ -291,8 +425,21 @@ try {
   assert(await page.getByRole("button", { name: "+ Foto's uploaden" }).count() === 0, "geen upload in deellink");
   ok("deellink werkt alleen-lezen zonder in te loggen");
 
-  // Gast kan meten (schaal is ingesteld), maar ziet geen schaalknoppen
+  // Gast ziet ruimtes en lagen en kan filteren
   await page.getByRole("tab", { name: "Begane grond" }).click();
+  await page.locator(".room-label").first().waitFor({ timeout: 5000 }).catch(() => {});
+  assert(await page.locator(".room-label").count() === 2, "gast ziet ruimtes: " + await page.locator(".room-label").count() + " " + await page.locator(".side").innerText());
+  assert(await page.getByRole("button", { name: "+ Ruimte tekenen" }).count() === 0 && await page.getByRole("button", { name: "+ Laag" }).count() === 0, "gast kan niet tekenen");
+  await page.locator(".layer-row", { hasText: "Ideeën" }).locator("input").uncheck();
+  await page.waitForFunction(() => document.querySelectorAll(".marker.detail").length === 2);
+  await page.locator(".layer-row", { hasText: "Ideeën" }).locator("input").check();
+  await page.locator(".room-label", { hasText: "Woonkamer" }).click();
+  assert(await dialog().locator(".photo-tile").count() === 1, "gast ziet foto in ruimte");
+  assert(await dialog().getByRole("button", { name: "Hernoemen" }).count() === 0, "gast kan niet hernoemen");
+  await dialog().getByRole("button", { name: "Sluiten" }).click();
+  ok("gast ziet ruimtes en lagen en kan lagen aan/uit zetten");
+
+  // Gast kan meten (schaal is ingesteld), maar ziet geen schaalknoppen
   assert(await page.getByRole("button", { name: "Schaal instellen" }).count() === 0, "gast kan geen schaal instellen");
   await page.getByRole("button", { name: "📏 Afstand meten" }).click();
   pb = await page.locator(".plan img").boundingBox();
@@ -385,8 +532,8 @@ try {
   await page.locator(".card", { hasText: "Gevelopbouw" }).click();
   await dialog().getByRole("button", { name: "Verwijderen" }).click();
   await dialog().getByRole("button", { name: "Verwijderen" }).click();
-  await page.waitForFunction(() => document.querySelectorAll(".card").length === 1);
-  assert(await page.evaluate(() => window.__MOCK_DB__.detail_markers.length) === 1, "markers van detail 2 weg");
+  await page.waitForFunction(() => document.querySelectorAll(".card").length === 2);
+  assert(await page.evaluate(() => window.__MOCK_DB__.detail_markers.length) === 2, "markers van detail 2 weg");
   ok("detail verwijderd, inclusief bolletjes");
 
   await page.getByRole("tab", { name: "1e verdieping" }).click();
@@ -412,6 +559,6 @@ try {
   errors.push(err.message);
 }
 await browser.close();
-const real = errors.filter((e) => !/favicon|Link niet gevonden of ingetrokken|status of 500|Deellink-functie mislukt/.test(e)); // laatste is verwacht (ingetrokken link)
+const real = errors.filter((e) => !/favicon|Link niet gevonden of ingetrokken|status of 500|Deellink-functie mislukt|dezelfde plattegrond/.test(e)); // laatste is verwacht (ingetrokken link)
 if (real.length) { console.error("\nFouten:\n" + real.join("\n")); process.exit(1); }
 console.log("\nAlle stappen geslaagd.");

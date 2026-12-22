@@ -31,9 +31,11 @@ export function clear(el) {
   return el;
 }
 
+/** options: [value, label] of { group: "Naam", options: [[value, label], ...] } voor een optgroup. */
 export function select(name, options, current, extra = {}) {
+  const opt = ([v, text]) => h("option", { value: v, selected: String(v) === String(current ?? "") }, text);
   return h("select", { name, ...extra },
-    options.map(([v, text]) => h("option", { value: v, selected: String(v) === String(current ?? "") }, text)));
+    options.map((o) => (Array.isArray(o) ? opt(o) : o.options.length ? h("optgroup", { label: o.group }, o.options.map(opt)) : null)));
 }
 
 export function field(labelText, control, hint) {
